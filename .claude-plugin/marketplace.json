@@ -1,0 +1,13 @@
+{
+  "name": "project-autopilot",
+  "owner": { "name": "thanhngoc541" },
+  "metadata": { "description": "Keep Claude working through a project's task list, unattended." },
+  "plugins": [
+    {
+      "name": "autopilot",
+      "source": "./plugins/autopilot",
+      "description": "Autopilot for any project: Claude works through your task list one task per session, checks its work, waits out usage limits and leaves you a list of what needs your decision. Runs in the background on your computer, or inside a cloud session (Duet).",
+      "category": "development"
+    }
+  ]
+}

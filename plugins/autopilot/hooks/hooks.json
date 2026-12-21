@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/autopilot.mjs\" context 2>/dev/null || true"
+          }
+        ]
+      }
+    ]
+  }
+}
