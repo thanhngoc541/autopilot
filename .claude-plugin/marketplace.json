@@ -1,5 +1,5 @@
 {
-  "name": "project-autopilot",
+  "name": "autopilot",
   "owner": { "name": "thanhngoc541" },
   "metadata": { "description": "Keep Claude working through a project's task list, unattended." },
   "plugins": [

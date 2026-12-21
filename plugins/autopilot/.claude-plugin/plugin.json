@@ -1,10 +1,10 @@
 {
   "name": "autopilot",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Autopilot for any project: Claude works through your task list one task per session, checks its work, waits out usage limits and leaves you a list of what needs your decision. Runs in the background on your computer, or inside a cloud session (Duet).",
   "author": { "name": "thanhngoc541", "url": "https://github.com/thanhngoc541" },
-  "homepage": "https://github.com/thanhngoc541/project-autopilot",
-  "repository": "https://github.com/thanhngoc541/project-autopilot",
+  "homepage": "https://github.com/thanhngoc541/autopilot",
+  "repository": "https://github.com/thanhngoc541/autopilot",
   "license": "MIT",
   "keywords": ["autopilot", "automation", "headless", "roadmap", "tasks", "unattended"]
 }

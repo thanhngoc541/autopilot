@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.1
+- The repository and marketplace are now called `autopilot` (was `project-autopilot`). Install with `autopilot@autopilot`. If you installed the old name, remove it and install again.
+
 ## 0.2.0
 - **Independent review.** `review.mode` (`all` or `tagged`): a fresh session reads each finished task's diff and either approves it or sends it back with numbered points. Capped by `review.max_rounds`; tags `(review)` and `(noreview)` per task.
 - **Routines.** `routines`: project commands run between tasks on an interval, without a model. A failure can leave a need for the owner. `autopilot routines`, `autopilot routine <name>`.

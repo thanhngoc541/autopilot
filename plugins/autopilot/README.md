@@ -5,10 +5,10 @@ Autopilot for any project: Claude works through your task list one task per sess
 Install:
 
 ```
-/plugin marketplace add thanhngoc541/project-autopilot
-/plugin install autopilot@project-autopilot
+/plugin marketplace add thanhngoc541/autopilot
+/plugin install autopilot@autopilot
 ```
 
 Then open your project and run `/autopilot:setup`. It needs Node 18 or newer, git and the `claude` CLI.
 
-Full guide: https://github.com/thanhngoc541/project-autopilot
+Full guide: https://github.com/thanhngoc541/autopilot

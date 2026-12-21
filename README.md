@@ -14,8 +14,8 @@ Tiếng Việt: [docs/SETUP.vi.md](docs/SETUP.vi.md)
 You need Claude Code, git and Node 18 or newer.
 
 ```
-/plugin marketplace add thanhngoc541/project-autopilot
-/plugin install autopilot@project-autopilot
+/plugin marketplace add thanhngoc541/autopilot
+/plugin install autopilot@autopilot
 ```
 
 Start a new session (or `/reload-plugins`), open your project, and run `/autopilot:setup`.

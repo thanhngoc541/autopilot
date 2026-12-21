@@ -18,8 +18,8 @@ Có hai cách chạy:
 Gõ lần lượt trong Claude Code:
 
 ```
-/plugin marketplace add thanhngoc541/project-autopilot
-/plugin install autopilot@project-autopilot
+/plugin marketplace add thanhngoc541/autopilot
+/plugin install autopilot@autopilot
 ```
 
 Mở phiên mới (hoặc `/reload-plugins`), mở project của bạn rồi chạy `/autopilot:setup`.
@@ -144,8 +144,8 @@ Autopilot dùng một tài khoản duy nhất (tài khoản lệnh `claude` đan
 ## Cập nhật / gỡ
 
 ```
-/plugin marketplace update project-autopilot
-/plugin uninstall autopilot@project-autopilot
+/plugin marketplace update autopilot
+/plugin uninstall autopilot@autopilot
 ```
 
 Thư mục `.autopilot/` trong project vẫn được giữ lại khi gỡ plugin.
