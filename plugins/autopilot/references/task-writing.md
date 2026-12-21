@@ -20,7 +20,7 @@ A session works alone, cannot ask anything, and is judged by the project's check
 
 - Start with an id when the project uses them (`F-12`, `[api-3]`, `#42`); otherwise a short hash is used.
 - Indented lines below the checkbox are the details.
-- Tags: `(opus)` / `(sonnet)` / `(haiku)` / `(fable)` / `(model:<id>)` choose the model; `(human)` leaves it for a person; `(local)` keeps it off cloud sessions.
+- Tags: `(opus)` / `(sonnet)` / `(haiku)` / `(fable)` / `(model:<id>)` choose the model; `(human)` leaves it for a person; `(local)` keeps it off cloud sessions; `(review)` asks for an independent review of that task and `(noreview)` skips it (see `review.mode`).
 - Order is priority: the first unticked box is done first.
 
 ## Tasks to keep away from autopilot (tag `(human)`)

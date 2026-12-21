@@ -9,7 +9,7 @@ description: Explain Project Autopilot - what it does, the two ways to run it (b
 
 Reply in the owner's language, short enough to read in a minute.
 
-1. **What it is**, in three sentences: Claude works through the project's task list one task per session; each session does one task, runs the project's check and commits; autopilot waits out usage limits, retries, and collects what needs the owner's decision instead of guessing.
+1. **What it is**, in three sentences: Claude works through the project's task list one task per session; each session does one task, runs the project's check and commits; autopilot waits out usage limits, retries, and collects what needs the owner's decision instead of guessing. Optionally a second session reviews each finished task, and project commands (routines) run between tasks.
 2. **Where things stand:** from `AP status --json`: set up or not, running or not, tasks ready, items waiting.
 3. **Two ways to run it:**
    - **Runner:** in the background on this computer (`/autopilot:start`), using the signed-in `claude` CLI.
@@ -25,6 +25,6 @@ Reply in the owner's language, short enough to read in a minute.
    | `/autopilot:needs` | answer what it is waiting on you for |
    | `/autopilot:report` | see what got done and what to improve |
    | `/autopilot:work` | have this session do the next tasks itself (Duet mode) |
-   | `/autopilot:customize` | change tasks source, check, git, permissions, models, limits, rules |
+   | `/autopilot:customize` | change tasks source, check, git, permissions, models, review, routines, limits, rules |
 
 5. **One next step**, from the state: not set up → `/autopilot:setup`; no tasks → `/autopilot:add-task`; needs open → `/autopilot:needs`; on HOLD → `/autopilot:status`; otherwise `/autopilot:start`.

@@ -61,6 +61,10 @@ Tags inside a task's text: `(opus)`, `(sonnet)`, `(haiku)`, `(fable)` or `(model
 | `claims.mode` | `off` | `refs` or `branches` when several workers share the repository |
 | `claims.ttl_hours` | 12 | an older claim can be taken over |
 | `claims.remote` | `origin` | |
+| `review.mode` | `off` | `all`: a fresh session reviews every finished task before it counts as done. `tagged`: only tasks tagged `(review)`. See "Review" |
+| `review.model` | `""` | model for review sessions (`""` = the default). A strong model here is worth it: reviews are short |
+| `review.max_rounds` | 2 | how many times a task can be sent back by the reviewer before it is accepted and the owner is told |
+| `routines` | `[]` | project commands run on a schedule, without a model. See "Routines" |
 | `rules` | `[]` | extra rules, one sentence each, added to every session |
 | `never` | `[]` | things sessions must never do, e.g. `"touch the billing module"` |
 | `notify.desktop` | `false` | macOS notification when a task needs you, on HOLD and when a run ends |
@@ -79,6 +83,38 @@ Headless sessions cannot ask anyone for permission, so what they may do is decid
 | `bypassPermissions` | nothing is checked | only inside a disposable container or VM with no credentials. Not on a personal computer |
 
 With `acceptEdits`, allow at least the commands the rules ask for: the check (`Bash(npm test:*)`), git (`Bash(git status:*)`, `Bash(git diff:*)`, `Bash(git log:*)`, `Bash(git add:*)`, `Bash(git commit:*)`, plus `Bash(git push:*)` when pushing) and the autopilot script itself (`Bash(node:*)`, or its exact path).
+
+Which mode to choose: `autopilot doctor --probe-auto` starts one tiny session in auto mode and reports whether this account can use it. If it can, `auto` is the better choice for real projects: with `acceptEdits`, any command outside `allowed_tools` is refused and the session often ends BLOCKED. If it cannot, use `acceptEdits` and build the allow-list from the project's real commands.
+
+## Review
+
+With `review.mode` on, a task that says DONE and passes the check is then read by a second, fresh session that did not write it. The reviewer gets the task, the diff since the task started and the project's instructions; it may run the check and read files, and is told to change nothing.
+
+- **REVIEW-OK:** the task is done.
+- **REVIEW-CHANGES:** the task is reopened (its box is unticked) and the next session gets the reviewer's numbered points, with the earlier work still in the repository.
+- After `review.max_rounds` rounds that still ask for changes, the task is accepted as it is and a need is left for the owner to look at it. Autopilot does not loop forever on a disagreement.
+- A reviewer that ends without a verdict does not block the task: it is accepted on its check, and the log says so.
+
+Per task: `(review)` forces a review when the mode is `tagged`; `(noreview)` skips it when the mode is `all` (typo fixes, docs).
+
+Cost: every reviewed task uses at least one extra session, and review sessions count toward `max_sessions`. Reviews run in the runner only: a task finished by a Duet worker with `finish` is not reviewed.
+
+## Routines
+
+A routine is a command of your project that autopilot runs every so often between tasks: a health check, a data refresh, a report. No model is involved and no usage is spent.
+
+```json
+"routines": [
+  { "name": "health", "command": "npm run health-check", "every_hours": 6, "on_fail": "need" },
+  { "name": "refresh-data", "command": "node tools/refresh.mjs", "every_hours": 24, "timeout_min": 15 }
+]
+```
+
+- `every_hours`: the least time between two runs. Routines run only while the runner is working, at the start of a run and between tasks, so this is "no more often than", not a clock.
+- `on_fail`: `log` (default) records the failure in `sessions.jsonl`; `need` also leaves one item for the owner (not repeated while it is open) and sends a notification.
+- `autopilot routines` lists them with the last result; `autopilot routine <name>` runs one now.
+
+A routine runs with your own shell permissions, exactly like `verify.command`: put only commands you would run yourself.
 
 ## What cannot be customized away
 

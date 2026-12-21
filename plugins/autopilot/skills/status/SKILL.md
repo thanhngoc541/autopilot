@@ -13,7 +13,7 @@ Run `AP status --json` and report, shortest first:
 2. **Waiting for you:** every open need, with its id and task. This is what moves work forward; put it before everything else when there is any, and offer `/autopilot:needs`.
 3. **HOLD:** the reason, then read the last session log of that task (path in `sessions`) and say in two lines what went wrong and what would fix it (a clearer task, a missing permission, a failing check). Offer `AP resume <KEY>`.
 4. **Next tasks** (up to five) and the count remaining; **skipped** tasks with the reason for each.
-5. **Last sessions:** result, task, minutes. For a session that ended without a result or failed its check, look at its log before describing it.
+5. **Last sessions:** result, task, minutes. `REVIEW_CHANGES` means the reviewer sent the task back: say which points (they are in that review's log). Mention routines that failed (`AP routines`). For a session that ended without a result or failed its check, look at its log before describing it.
 6. With claims on: `AP claims`, who holds what and for how long. Point out claims older than `claims.ttl_hours`.
 
 If the project is not set up, say so and offer `/autopilot:setup`. Report what the files say; do not guess at progress inside a running session.

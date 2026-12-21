@@ -49,10 +49,12 @@ Run `AP init` (writes `.autopilot/config.json` with the defaults and ignores `.a
 1. **Where tasks come from** (`tasks`). Markdown file and section; or a command; or GitHub issues with a label. If there is no task list yet, create `ROADMAP.md` with a "## Tasks for autopilot" section and offer `/autopilot:add-task` to fill it.
 2. **The check** (`verify.command`). Strongly recommended. Without it a session's own word is the only proof.
 3. **Git** (`git.mode`, `git.push`, `git.branch`). Default: commit on the current branch, do not push. Recommend a dedicated branch (for example `autopilot`) when the main branch deploys automatically. Pushing must be the owner's explicit choice; it is required for Duet.
-4. **Permission mode** (`claude.permission_mode`, `claude.allowed_tools`). Explain the three options from `config.md`. Recommend `auto` when the owner's plan has it, otherwise `acceptEdits` with an allow-list you build from the project's real commands (the check, git status/diff/log/add/commit, the autopilot script). Offer `bypassPermissions` only if the owner says the project runs in a disposable container or VM, and say why it is unsafe elsewhere.
-5. **Limits** (`limits.max_sessions`, `max_sessions_per_day`, `session_timeout_min`). Start small: 5 sessions for the first real run.
-6. **Never** (`never`) and **rules** (`rules`): ask what sessions must not touch (production config, billing, migrations, a folder owned by someone else). Put longer guidance in `.autopilot/instructions.md`.
-7. **Notifications** (`notify.desktop`, `notify.command`) and **language** for notes to the owner.
+4. **Permission mode** (`claude.permission_mode`, `claude.allowed_tools`). Explain the three options from `config.md`. Find out instead of guessing: tell the owner you are about to start one tiny session to test auto mode, then run `AP doctor --probe-auto` and read the `auto-mode` check. If it is ok, recommend `auto`. If not, say what it answered, and use `acceptEdits` with an allow-list you build from the project's real commands (the check, the package manager's test/lint/build scripts, git status/diff/log/add/commit, the autopilot script); with this mode any command outside the list is refused, so the list must cover what tasks really run. Offer `bypassPermissions` only if the owner says the project runs in a disposable container or VM, and say why it is unsafe elsewhere.
+5. **Review** (`review.mode`, `review.model`). Explain in one line: a second, fresh session reads each finished task before it counts as done, at the cost of one extra session per task. Recommend `all` for projects where a wrong change is expensive or tests are thin, `tagged` to review only tasks marked `(review)`, `off` for a trial. Suggest a strong model for `review.model` when builds use a cheaper one.
+6. **Routines** (`routines`). Ask whether the project has commands worth running regularly between tasks (a health check, a data refresh, a report script). Add only commands the owner names or confirms, with `every_hours` and whether a failure should leave a need. Test each once with `AP routine <name>`.
+7. **Limits** (`limits.max_sessions`, `max_sessions_per_day`, `session_timeout_min`). Start small: 5 sessions for the first real run.
+8. **Never** (`never`) and **rules** (`rules`): ask what sessions must not touch (production config, billing, migrations, a folder owned by someone else). Put longer guidance in `.autopilot/instructions.md`.
+9. **Notifications** (`notify.desktop`, `notify.command`) and **language** for notes to the owner.
 
 Then `AP doctor` again: the config must be valid and at least one task ready.
 
@@ -76,7 +78,7 @@ Claude Duet is Anthropic's agent app with its own virtual machine; it can be a s
 
 ## 6. Finish
 
-Summarise in a few lines: where tasks come from, the check, git behaviour, permission mode, limits, whether Duet is ready. Then the commands: `/autopilot:start`, `/autopilot:status`, `/autopilot:needs`, `/autopilot:stop`, `/autopilot:customize`.
+Summarise in a few lines: where tasks come from, the check, git behaviour, permission mode, review, routines, limits, whether Duet is ready. Then the commands: `/autopilot:start`, `/autopilot:status`, `/autopilot:needs`, `/autopilot:stop`, `/autopilot:customize`.
 
 ## Rules
 

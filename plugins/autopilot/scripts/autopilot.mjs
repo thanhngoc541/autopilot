@@ -54,6 +54,8 @@ export const DEFAULTS = {
   verify: { command: "", timeout_min: 20 },
   setup_command: "",
   claims: { mode: "off", ttl_hours: 12, remote: "origin" }, // off | refs | branches
+  review: { mode: "off", model: "", max_rounds: 2 }, // off | all | tagged: a fresh session reviews each finished task
+  routines: [], // [{ name, command, every_hours, on_fail: "log" | "need", timeout_min }]: project commands run on a schedule, no model
   rules: [],
   never: [],
   notify: { command: "", desktop: false },
@@ -121,6 +123,9 @@ export function validate(cfg, root) {
   if (!["commit", "none"].includes(cfg.git.mode)) problems.push(`git.mode "${cfg.git.mode}" is not commit or none`);
   if (!["off", "refs", "branches"].includes(cfg.claims.mode)) problems.push(`claims.mode "${cfg.claims.mode}" is not off, refs or branches`);
   if (!["none", "close", "label"].includes(cfg.tasks.github_on_done)) problems.push(`tasks.github_on_done "${cfg.tasks.github_on_done}" is not none, close or label`);
+  if (!["off", "all", "tagged"].includes(cfg.review.mode)) problems.push(`review.mode "${cfg.review.mode}" is not off, all or tagged`);
+  if (!Array.isArray(cfg.routines)) problems.push("routines must be a list");
+  else cfg.routines.forEach((r, i) => { if (!r?.name || !r?.command || !(Number(r.every_hours) > 0)) problems.push(`routines[${i}] needs name, command and every_hours > 0`); });
   for (const k of ["max_sessions", "max_attempts", "session_timeout_min"]) if (!(Number(cfg.limits[k]) > 0)) problems.push(`limits.${k} must be a positive number`);
   return problems;
 }
@@ -134,9 +139,10 @@ export function taskFromText(raw) {
   const model = raw.match(MODEL_TAG);
   const human = /\((human|skip)\)/i.test(raw);
   const local = /\(local\)/i.test(raw);
-  const title = raw.replace(MODEL_TAG, "").replace(/\((human|skip|local)\)/gi, "").replace(/\s+/g, " ").trim();
+  const review = /\(review\)/i.test(raw) ? true : /\(noreview\)/i.test(raw) ? false : null;
+  const title = raw.replace(MODEL_TAG, "").replace(/\((human|skip|local|review|noreview)\)/gi, "").replace(/\s+/g, " ").trim();
   const id = title.match(/^\[([\w.-]+)\]/) || title.match(/^([A-Z][A-Z0-9]*-\d+)\b/) || title.match(/^#(\d+)\b/);
-  return { key: id ? id[1] : `t-${short(title)}`, title, model: model ? (model[1] || model[2]).toLowerCase() : "", human, local };
+  return { key: id ? id[1] : `t-${short(title)}`, title, model: model ? (model[1] || model[2]).toLowerCase() : "", human, local, review };
 }
 
 /** Unticked checkboxes of a Markdown file, optionally only under one heading. Indented lines below a box are its details. */
@@ -168,6 +174,23 @@ export function tickMarkdown(md, line) {
   if (i < 0) return null;
   lines[i] = lines[i].replace("[ ]", "[x]");
   return lines.join("\n");
+}
+
+/** Undo a tick: used when a task said DONE but its check or its review failed. */
+export function untickMarkdown(md, line) {
+  const lines = md.split("\n"), ticked = line.replace("[ ]", "[x]");
+  const i = lines.findIndex((l) => l.replace(/\r$/, "").replace("[X]", "[x]") === ticked);
+  if (i < 0) return null;
+  lines[i] = lines[i].replace(/\[[xX]\]/, "[ ]");
+  return lines.join("\n");
+}
+export function reopen(cfg, root, job) {
+  if (cfg.tasks.source !== "markdown" || !job.line) return false;
+  const file = path.join(root, cfg.tasks.file);
+  const md = untickMarkdown(fs.readFileSync(file, "utf8"), job.line);
+  if (md === null) return false;
+  fs.writeFileSync(file, md);
+  return true;
 }
 
 const sh = (cmd, cwd, timeoutMs = 120_000) => spawnSync(cmd, { cwd, shell: true, encoding: "utf8", timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 });
@@ -230,7 +253,7 @@ export function closeNeed(p, id) {
 
 // ------------------------------------------------------------------ state and candidates
 
-export const loadState = (p) => ({ attempts: {}, blocked: {}, done: {}, verifyTail: {}, ...readJson(p.state, {}) });
+export const loadState = (p) => ({ attempts: {}, blocked: {}, done: {}, verifyTail: {}, reviewNotes: {}, reviewRounds: {}, routines: {}, ...readJson(p.state, {}) });
 export const saveState = (p, s) => writeJson(p.state, s);
 
 /** Which tasks can be worked on now, in order, and which are skipped and why. */
@@ -290,6 +313,12 @@ export function outcome(out) {
   return m ? m[1] : null;
 }
 
+export function reviewOutcome(out) {
+  const m = [...String(out).matchAll(/^AUTOPILOT REVIEW-(OK|CHANGES)\b/gm)].at(-1);
+  return m ? m[1] : null;
+}
+export const wantsReview = (cfg, job, state) => (job.review ?? cfg.review.mode === "all") && cfg.review.mode !== "off" && (state.reviewRounds[job.key] || 0) < cfg.review.max_rounds;
+
 // ------------------------------------------------------------------ the instructions each session gets
 
 const selfCmd = (root) => `node "${path.relative(root, SELF).startsWith("..") ? SELF : path.relative(root, SELF)}"`;
@@ -311,7 +340,7 @@ export function rulesFor(cfg, root, job) {
   return rules;
 }
 
-export function buildPrompt(cfg, root, job, { attempt = 0, verifyTail = "" } = {}) {
+export function buildPrompt(cfg, root, job, { attempt = 0, verifyTail = "", reviewNotes = "" } = {}) {
   const p = paths(root);
   const custom = fs.existsSync(p.instructions) ? fs.readFileSync(p.instructions, "utf8").trim() : "";
   return [
@@ -320,6 +349,7 @@ export function buildPrompt(cfg, root, job, { attempt = 0, verifyTail = "" } = {
     job.details ? `Details:\n${job.details}` : "",
     attempt > 0 ? `This is attempt ${attempt + 1}. An earlier session on this task ended without a result: look at \`git status\`, \`git log\` and the task's files first, and continue from what is there.` : "",
     verifyTail ? `The last attempt said DONE but the check failed. End of its output:\n${verifyTail}` : "",
+    reviewNotes ? `A reviewer read the last attempt and asked for changes. Its work is still in the repository: fix these points, do not start over.\n${reviewNotes}` : "",
     "Rules:\n" + rulesFor(cfg, root, job).map((r) => `- ${r}`).join("\n"),
     custom ? `Project instructions for autopilot sessions:\n${custom}` : "",
     cfg.language ? `Write commit messages as the project does; write notes for the owner in ${cfg.language}.` : "",
@@ -327,6 +357,31 @@ export function buildPrompt(cfg, root, job, { attempt = 0, verifyTail = "" } = {
 AUTOPILOT DONE ${job.key}      (the task is finished and checked)
 AUTOPILOT GATE ${job.key}      (done up to a point that needs the owner's review; you left a need)
 AUTOPILOT BLOCKED ${job.key}   (cannot continue; you left a need saying why)`,
+  ].filter(Boolean).join("\n\n");
+}
+
+/** Instructions for the fresh session that reviews a finished task. It reads and judges; it changes nothing. */
+export function buildReviewPrompt(cfg, root, job, base = "") {
+  const p = paths(root);
+  const custom = fs.existsSync(p.instructions) ? fs.readFileSync(p.instructions, "utf8").trim() : "";
+  const diff = base ? `\`git diff ${base}\` (everything since the task started, committed or not) and \`git log ${base}..HEAD --oneline\`` : "`git status` and `git diff` (the working tree)";
+  return [
+    "You are running unattended as the reviewer for this project's autopilot. Another session just finished a task and says it is done. You did not write this work: read it with fresh eyes. Nobody can answer questions.",
+    `The task (${job.key}): ${job.title}`,
+    job.details ? `Details:\n${job.details}` : "",
+    `Look at the change with ${diff}, and read the files around it.`,
+    `Judge only what matters:
+- Does the change do what the task asks, including every "done when" in the details?
+- Is there a bug, a broken edge case, or a case the tests do not cover that would fail?
+- Do the new tests check real behaviour, or would they pass with a wrong implementation?
+- Did it change anything unrelated to the task, or break one of the project's rules?
+${cfg.verify.command ? `You may run \`${cfg.verify.command}\` and other read-only commands. ` : ""}Do not edit, create or delete any file, and do not commit: you only report.
+Do not ask for style changes, renames or extras the task did not ask for. If the work is correct and complete, say so.`,
+    custom ? `Project instructions for autopilot sessions:\n${custom}` : "",
+    `If changes are needed, list them as numbered points, each with the file and line and what must change, specific enough that another session can fix it without asking.
+Then, as the very last line, exactly one of:
+AUTOPILOT REVIEW-OK ${job.key}        (correct and complete)
+AUTOPILOT REVIEW-CHANGES ${job.key}   (the numbered points above must be fixed first)`,
   ].filter(Boolean).join("\n\n");
 }
 
@@ -465,30 +520,61 @@ function runVerify(cfg, root) {
   return { ok: r.status === 0, tail: `${r.stdout || ""}${r.stderr || ""}`.slice(-3000) };
 }
 
-const sessionsToday = (p) => { const day = iso().slice(0, 10); return readJsonl(p.sessions).filter((s) => s.at?.startsWith(day) && s.mode !== "duet").length; };
+const sessionsToday = (p) => { const day = iso().slice(0, 10); return readJsonl(p.sessions).filter((s) => s.at?.startsWith(day) && !["duet", "routine"].includes(s.mode)).length; };
 
 /** Close a task after a session reported a result. Shared by the runner and by `finish` (Duet). */
-export function settle(cfg, root, job, result, { state, skipVerify = false } = {}) {
+export function settle(cfg, root, job, result, { state, skipVerify = false, verified = null, notes = "" } = {}) {
   const p = paths(root);
   state = state || loadState(p);
   let note = "";
   if (result === "DONE") {
-    const v = skipVerify ? { ok: true, tail: "" } : runVerify(cfg, root);
+    const v = verified || (skipVerify ? { ok: true, tail: "" } : runVerify(cfg, root));
     if (!v.ok) {
       state.attempts[job.key] = (state.attempts[job.key] || 0) + 1;
       state.verifyTail[job.key] = v.tail;
+      reopen(cfg, root, job);
       saveState(p, state);
       return { result: "VERIFY_FAILED", note: `\`${cfg.verify.command}\` failed`, tail: v.tail };
     }
     note = markDone(cfg, root, job);
+    if ((state.reviewRounds[job.key] || 0) >= cfg.review.max_rounds && state.reviewNotes[job.key]) {
+      addNeed(p, `${job.key} was finished after ${cfg.review.max_rounds} review round(s) that still asked for changes: have a look at it`, job.key);
+      note += "; review rounds used up, left a need";
+    }
     state.done[job.key] = iso();
-    delete state.attempts[job.key]; delete state.blocked[job.key]; delete state.verifyTail[job.key];
+    for (const k of ["attempts", "blocked", "verifyTail", "reviewNotes", "reviewRounds"]) delete state[k][job.key];
+  } else if (result === "REVIEW_CHANGES") {
+    state.reviewRounds[job.key] = (state.reviewRounds[job.key] || 0) + 1;
+    state.reviewNotes[job.key] = notes;
+    delete state.verifyTail[job.key];
+    reopen(cfg, root, job);
+    note = `review round ${state.reviewRounds[job.key]}/${cfg.review.max_rounds} asked for changes`;
   } else if (result === "BLOCKED" || result === "GATE") {
     state.blocked[job.key] = { at: iso(), result };
     delete state.attempts[job.key];
   } else state.attempts[job.key] = (state.attempts[job.key] || 0) + 1;
   saveState(p, state);
   return { result, note };
+}
+
+// ------------------------------------------------------------------ routines: project commands on a schedule, no model
+
+export function routinesDue(cfg, state, now = Date.now()) {
+  return cfg.routines.filter((r) => now - (Date.parse(state.routines[r.name]?.at || 0) || 0) >= Number(r.every_hours) * 3600_000);
+}
+export function runRoutine(cfg, root, r, state) {
+  const p = paths(root), started = Date.now();
+  const res = sh(r.command, root, Number(r.timeout_min || 10) * 60_000);
+  const ok = res.status === 0;
+  const tail = `${res.stdout || ""}${res.stderr || ""}`.trim().slice(-1500);
+  state.routines[r.name] = { at: iso(), ok };
+  saveState(p, state);
+  appendJsonl(p.sessions, { at: iso(), mode: "routine", job: r.name, title: r.command, result: ok ? "OK" : "FAILED", minutes: Math.round((Date.now() - started) / 6000) / 10, note: ok ? undefined : tail.slice(-300) });
+  if (!ok && r.on_fail === "need") {
+    const text = `Routine "${r.name}" failed: ${tail.split("\n").filter(Boolean).at(-1) || "no output"}`;
+    if (!openNeeds(p).some((n) => n.job === `routine:${r.name}`)) addNeed(p, text, `routine:${r.name}`);
+  }
+  return { ok, tail };
 }
 
 export async function run(root, flags = {}) {
@@ -514,10 +600,55 @@ export async function run(root, flags = {}) {
   status({ state: "starting" });
   let done = 0, sessions = 0;
   const skipRun = new Set();
+  const headSha = () => { const r = git(root, ["rev-parse", "HEAD"]); return r.status === 0 ? r.stdout.trim() : ""; };
+
+  // One session of a given kind for a job. Waits out usage limits and lost connections, then tries again.
+  // Returns null when the owner stopped autopilot meanwhile.
+  async function session(kind, job, text, model, resultOf) {
+    for (;;) {
+      sessions++;
+      const logFile = path.join(p.sessionLogs, `${iso().replace(/[:.]/g, "-")}-${job.key.replace(/[^\w.-]+/g, "-")}${kind === "review" ? "-review" : ""}.log`);
+      status({ state: "working", phase: kind, job: job.key, title: job.title, session: sessions, max, log: logFile });
+      const started = Date.now();
+      const r = await runSession(cfg, root, text, { model, logFile, timeoutMs: cfg.limits.session_timeout_min * 60_000, onChild: (c2) => (child = c2) });
+      if (stopping) return null;
+      const result = resultOf(r.out);
+      const entry = { at: iso(), mode: kind === "review" ? "review" : "runner", worker, job: job.key, title: job.title, model: model || cfg.claude.model || "default", minutes: Math.round((Date.now() - started) / 6000) / 10, code: r.code, log: path.relative(root, logFile) };
+      const tail = r.out.slice(-3000);
+      const wait = result ? null : limitWait(tail, { fallbackMin: cfg.limits.limit_wait_min });
+      if (wait !== null) {
+        sessions--;
+        appendJsonl(p.sessions, { ...entry, result: "LIMIT" });
+        const until = new Date(Date.now() + wait);
+        log(`usage limit: waiting until about ${until.toLocaleTimeString()} (touch ${path.relative(root, p.WAKE)} or "autopilot wake" to try sooner).`);
+        status({ state: "waiting", why: "usage limit", until: until.toISOString(), job: job.key });
+        const why = await waitOut(p, wait, { probeFn: cfg.limits.probe_min > 0 ? () => probe(cfg) : null, probeEveryMs: cfg.limits.probe_min * 60_000 });
+        log(why === "wake" ? "woken up: trying again." : why === "probe" ? "Claude answers again: carrying on." : why === "stopped" ? "stopped while waiting." : "wait over: trying again.");
+        if (why === "stopped") return null;
+        continue;
+      }
+      if (!result && r.code !== 0 && NET_RE.test(tail)) {
+        sessions--;
+        appendJsonl(p.sessions, { ...entry, result: "NETWORK" });
+        log("no connection: waiting 5 minutes.");
+        status({ state: "waiting", why: "network", job: job.key });
+        if ((await waitOut(p, 300_000)) === "stopped") return null;
+        continue;
+      }
+      return { r, result, entry };
+    }
+  }
+
   while (sessions < max && !stopping) {
     if (fs.existsSync(p.STOPPED)) { log("stopped by the owner."); break; }
     if (cfg.limits.max_sessions_per_day && sessionsToday(p) >= cfg.limits.max_sessions_per_day) { log(`daily cap of ${cfg.limits.max_sessions_per_day} sessions reached.`); break; }
     const state = loadState(p);
+    for (const r of routinesDue(cfg, state)) {
+      status({ state: "working", phase: "routine", job: r.name });
+      const res = runRoutine(cfg, root, r, state);
+      log(`routine ${r.name}: ${res.ok ? "ok" : "FAILED"}${res.ok ? "" : r.on_fail === "need" ? " (left a need)" : " (see sessions.jsonl)"}`);
+      if (!res.ok && r.on_fail === "need") notify(cfg, root, "routine", `Routine ${r.name} failed.`);
+    }
     let jobs;
     try { jobs = candidates(cfg, root, { state }).jobs.filter((j) => !skipRun.has(j.key)); } catch (e) { log(`cannot read tasks: ${e.message}`); status({ state: "error", error: e.message }); return 1; }
     const job = flags.task ? jobs.find((j) => j.key === flags.task) : jobs[0];
@@ -531,45 +662,39 @@ export async function run(root, flags = {}) {
     const c = claim(cfg, root, job.key);
     if (!c.ok) { log(c.taken ? `${job.key} is claimed by ${c.holder.worker}; next.` : `could not claim ${job.key}: ${c.error}`); skipRun.add(job.key); if (!c.taken) break; continue; }
 
-    sessions++;
-    const attempt = state.attempts[job.key] || 0;
-    const logFile = path.join(p.sessionLogs, `${iso().replace(/[:.]/g, "-")}-${job.key.replace(/[^\w.-]+/g, "-")}.log`);
+    const attempt = state.attempts[job.key] || 0, round = state.reviewRounds[job.key] || 0;
     const model = flags.model || job.model || "";
-    log(`session ${sessions}/${max}: ${job.key} ${job.title}${model ? ` [${model}]` : ""}${attempt ? ` (attempt ${attempt + 1})` : ""}`);
-    status({ state: "working", job: job.key, title: job.title, session: sessions, max, log: logFile });
-    const started = Date.now();
-    const r = await runSession(cfg, root, buildPrompt(cfg, root, job, { attempt, verifyTail: state.verifyTail[job.key] }), { model, logFile, timeoutMs: cfg.limits.session_timeout_min * 60_000, onChild: (c2) => (child = c2) });
-    if (stopping) break;
-    const result = outcome(r.out);
-    const entry = { at: iso(), mode: "runner", worker, job: job.key, title: job.title, model: model || cfg.claude.model || "default", minutes: Math.round((Date.now() - started) / 6000) / 10, code: r.code, log: path.relative(root, logFile) };
+    const base = state.base?.[job.key] || headSha();
+    state.base = { ...(state.base || {}), [job.key]: base };
+    saveState(p, state);
+    log(`session ${sessions + 1}/${max}: ${job.key} ${job.title}${model ? ` [${model}]` : ""}${attempt ? ` (attempt ${attempt + 1})` : ""}${round ? ` (after review round ${round})` : ""}`);
+    const b = await session("build", job, buildPrompt(cfg, root, job, { attempt, verifyTail: state.verifyTail[job.key], reviewNotes: state.reviewNotes[job.key] }), model, outcome);
+    if (!b) { release(cfg, root, job.key); break; }
 
-    const tail = r.out.slice(-3000);
-    const wait = result ? null : limitWait(tail, { fallbackMin: cfg.limits.limit_wait_min });
-    if (wait !== null) {
-      sessions--;
-      appendJsonl(p.sessions, { ...entry, result: "LIMIT" });
-      const until = new Date(Date.now() + wait);
-      log(`usage limit: waiting until about ${until.toLocaleTimeString()} (touch ${path.relative(root, p.WAKE)} or "autopilot wake" to try sooner).`);
-      status({ state: "waiting", why: "usage limit", until: until.toISOString(), job: job.key });
-      const why = await waitOut(p, wait, { probeFn: cfg.limits.probe_min > 0 ? () => probe(cfg) : null, probeEveryMs: cfg.limits.probe_min * 60_000 });
-      log(why === "wake" ? "woken up: trying again." : why === "probe" ? "Claude answers again: carrying on." : why === "stopped" ? "stopped while waiting." : "wait over: trying again.");
-      continue;
+    let result = b.r.timedOut ? "TIMEOUT" : b.result || "NONE", opts = { state };
+    if (result === "DONE") {
+      const v = runVerify(cfg, root);
+      opts.verified = v;
+      if (v.ok && wantsReview(cfg, job, state)) {
+        log(`review: ${job.key}${cfg.review.model ? ` [${cfg.review.model}]` : ""}`);
+        const before = `${headSha()}|${git(root, ["status", "--porcelain"]).stdout}`;
+        const rv = await session("review", job, buildReviewPrompt(cfg, root, job, base), flags.model || cfg.review.model || "", reviewOutcome);
+        if (!rv) { appendJsonl(p.sessions, { ...b.entry, result: "DONE_UNREVIEWED" }); release(cfg, root, job.key); break; }
+        if (`${headSha()}|${git(root, ["status", "--porcelain"]).stdout}` !== before) log(`warning: the reviewer changed files in ${job.key}; look at git status.`);
+        appendJsonl(p.sessions, { ...rv.entry, result: rv.result ? `REVIEW_${rv.result}` : "REVIEW_NONE" });
+        if (rv.result === "CHANGES") { result = "REVIEW_CHANGES"; opts.notes = rv.r.out.split(/^AUTOPILOT REVIEW-CHANGES\b/m)[0].trim().slice(-4000); }
+        else if (!rv.result) log(`the reviewer gave no verdict for ${job.key}; the task is accepted on its check alone.`);
+      }
     }
-    if (!result && r.code !== 0 && NET_RE.test(tail)) {
-      sessions--;
-      appendJsonl(p.sessions, { ...entry, result: "NETWORK" });
-      log("no connection: waiting 5 minutes.");
-      status({ state: "waiting", why: "network", job: job.key });
-      await waitOut(p, 300_000);
-      continue;
-    }
-    const s = settle(cfg, root, job, r.timedOut ? "TIMEOUT" : result || "NONE", { state });
-    appendJsonl(p.sessions, { ...entry, result: s.result, note: s.note || undefined });
+    const s = settle(cfg, root, job, result, opts);
+    if (["DONE", "BLOCKED", "GATE"].includes(s.result)) { const st2 = loadState(p); if (st2.base) { delete st2.base[job.key]; saveState(p, st2); } }
+    appendJsonl(p.sessions, { ...b.entry, result: s.result, note: s.note || undefined });
     release(cfg, root, job.key);
     if (s.result === "DONE") { done++; log(`done: ${job.key}${s.note ? ` (${s.note})` : ""}`); }
     else if (s.result === "VERIFY_FAILED") log(`${job.key} said DONE but ${s.note}; it will be retried with the failure shown.`);
+    else if (s.result === "REVIEW_CHANGES") log(`${job.key}: ${s.note}; it goes back with the reviewer's points.`);
     else if (s.result === "BLOCKED" || s.result === "GATE") { log(`${job.key}: ${s.result}, waiting for the owner.`); notify(cfg, root, s.result.toLowerCase(), `${job.key} is waiting for you: ${job.title}`); }
-    else log(`${job.key}: session ended ${r.timedOut ? "by timeout" : `without a result line (exit ${r.code})`}; attempt ${attempt + 1}/${cfg.limits.max_attempts}. Log: ${entry.log}`);
+    else log(`${job.key}: session ended ${b.r.timedOut ? "by timeout" : `without a result line (exit ${b.r.code})`}; attempt ${attempt + 1}/${cfg.limits.max_attempts}. Log: ${b.entry.log}`);
   }
   log(`autopilot finished: ${done} task(s) done in ${sessions} session(s).`);
   if (!stopping) { status({ state: "idle", done, sessions }); if (sessions) notify(cfg, root, "idle", `Autopilot finished: ${done} task(s) done in ${sessions} session(s).`); }
@@ -601,7 +726,7 @@ export function report(root, sinceMs) {
     since: new Date(sinceMs).toISOString(), sessions: rows.length, by_result: by,
     minutes: Math.round(rows.reduce((a, r) => a + (r.minutes || 0), 0)),
     done: rows.filter((r) => r.result === "DONE").map(({ at, job, title, worker, mode }) => ({ at, job, title, worker, mode })),
-    trouble: rows.filter((r) => !["DONE", "LIMIT", "NETWORK"].includes(r.result)).map(({ at, job, title, result, note, log }) => ({ at, job, title, result, note, log })),
+    trouble: rows.filter((r) => !["DONE", "LIMIT", "NETWORK", "OK", "REVIEW_OK"].includes(r.result)).map(({ at, job, title, result, note, log }) => ({ at, job, title, result, note, log })),
     open_needs: openNeeds(paths(root)),
   };
 }
@@ -622,7 +747,8 @@ const HELP = `Project Autopilot
 
 Set up            init [--force]            write .autopilot/config.json with the defaults and ignore .autopilot/logs/
                   vendor                    copy this script and the Duet guide into .autopilot/ (for cloud sessions)
-                  doctor                    check Node, the claude CLI, git and the config (JSON)
+                  doctor [--probe-auto]     check Node, the claude CLI, git and the config (JSON); probe auto mode
+                  routines | routine NAME   list the scheduled project commands, or run one now
 Runner            start [--max N]           run in the background
                   run [--max N] [--once] [--task KEY] [--model M] [--allow-sleep]   run in this terminal
                   stop | wake | resume [KEY]
@@ -674,6 +800,11 @@ async function main() {
         { name: "git", ok: git(root, ["rev-parse", "--is-inside-work-tree"]).status === 0, detail: v("git", ["--version"]) || "not a git repository" },
         { name: "config", ok: fs.existsSync(p.config) && !validate(cfg, root).length, detail: fs.existsSync(p.config) ? validate(cfg, root).join("; ") || "valid" : "not set up" },
       ];
+      if (flags["probe-auto"]) {
+        const r = spawnSync(claudeCmd, [...(Array.isArray(cfg.claude.command) ? cfg.claude.command.slice(1) : []), "-p", "--permission-mode", "auto", "--output-format", "text", "--tools", ""], { input: "Reply with the single word OK.", encoding: "utf8", timeout: 120_000, cwd: os.tmpdir(), shell: process.platform === "win32" && !Array.isArray(cfg.claude.command) });
+        const ok = r.status === 0 && /\bOK\b/i.test(r.stdout || "");
+        checks.push({ name: "auto-mode", ok, detail: ok ? "this account can run sessions in auto mode" : `auto mode did not answer: ${`${r.stderr || ""}${r.stdout || ""}`.trim().split("\n")[0].slice(0, 200) || "no output"}` });
+      }
       if (cfg.tasks.source === "github") checks.push({ name: "github-cli", ok: !!v("gh", ["auth", "status"]), detail: v("gh", ["--version"]) || "gh not found or not signed in" });
       if (cfg.claims.mode !== "off") checks.push({ name: "claims-remote", ok: git(root, ["ls-remote", "--exit-code", cfg.claims.remote, "HEAD"]).status === 0, detail: cfg.claims.remote });
       let tasks = null; try { tasks = fs.existsSync(p.config) ? candidates(cfg, root).jobs.length : null; } catch (e) { checks.push({ name: "tasks", ok: false, detail: e.message }); }
@@ -717,7 +848,7 @@ async function main() {
       need();
       fs.rmSync(p.HOLD, { force: true });
       const st = loadState(p);
-      if (rest[0]) { delete st.attempts[rest[0]]; delete st.blocked[rest[0]]; delete st.verifyTail[rest[0]]; }
+      if (rest[0]) for (const k of ["attempts", "blocked", "verifyTail", "reviewNotes", "reviewRounds"]) delete st[k][rest[0]];
       else st.attempts = {};
       saveState(p, st);
       console.log(rest[0] ? `Cleared HOLD and the blocked/attempt marks of ${rest[0]}.` : "Cleared HOLD and all attempt counts. Start the autopilot again to continue.");
@@ -750,6 +881,21 @@ async function main() {
     case "report": need(); print(report(root, Date.now() - Number(flags.days || 1) * 86_400_000)); break;
 
     case "log": need(); console.log(fs.existsSync(p.out) ? fs.readFileSync(p.out, "utf8").split("\n").slice(-Number(flags.lines || 40)).join("\n") : "No log yet."); break;
+
+    case "routines": {
+      need();
+      const st = loadState(p);
+      print(cfg.routines.map((r) => ({ name: r.name, command: r.command, every_hours: r.every_hours, on_fail: r.on_fail || "log", last: st.routines[r.name] || null, due: routinesDue(cfg, st).includes(r) })));
+      break;
+    }
+    case "routine": {
+      need();
+      const r = cfg.routines.find((x) => x.name === rest[0]);
+      if (!r) { console.error(`No routine "${rest[0]}". Known: ${cfg.routines.map((x) => x.name).join(", ") || "none"}`); process.exit(2); }
+      const res = runRoutine(cfg, root, r, loadState(p));
+      console.log(`${r.name}: ${res.ok ? "ok" : "FAILED"}\n${res.tail}`);
+      process.exit(res.ok ? 0 : 1);
+    }
 
     case "next": {
       need();

@@ -15,6 +15,8 @@ Input: `$ARGUMENTS` (number of days to cover; default 1).
    - **Headline:** N tasks done in M sessions and about T minutes; K waiting for you.
    - **Done:** each task with its commit and one line on what changed. For anything substantial, look at the diff before describing it; do not repeat the session's own claim.
    - **Did not finish:** each task with the result (no result line, timeout, failed check, blocked) and, from its session log, the actual cause in one or two lines.
+   - **Reviews:** how many tasks were reviewed, how many were sent back and for what (from the review logs), and any task accepted after the last round.
+   - **Routines:** runs and failures.
    - **Waiting for you:** open needs (offer `/autopilot:needs`).
    - **Limits:** how often it waited for a usage limit and for how long.
 3. **What to improve**, only when the data shows it: tasks that needed several attempts (too big or vague: suggest a rewrite), a check that fails for reasons unrelated to the task, a permission that sessions keep being refused (suggest the `allowed_tools` entry), a rule sessions keep breaking (suggest wording for `instructions.md`). Offer `/autopilot:customize` to apply them.

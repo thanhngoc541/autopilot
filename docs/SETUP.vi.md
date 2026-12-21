@@ -37,7 +37,9 @@ Mở phiên mới (hoặc `/reload-plugins`), mở project của bạn rồi ch�
 | Nguồn việc | các dòng `- [ ]` trong `ROADMAP.md` | hoặc một mục trong file, một lệnh riêng, hoặc GitHub issues có label |
 | Lệnh kiểm tra | chưa có | rất nên đặt: autopilot chạy lại sau mỗi việc, fail thì trả việc về |
 | Git | commit trên nhánh hiện tại, không push | nên dùng nhánh riêng nếu nhánh chính tự deploy |
-| Quyền | `acceptEdits` kèm danh sách lệnh được phép | hoặc `auto`; `bypassPermissions` chỉ dùng trong container bỏ đi |
+| Quyền | `acceptEdits` kèm danh sách lệnh được phép | setup tự thử xem tài khoản có dùng được `auto` không, có thì khuyên dùng `auto`; `bypassPermissions` chỉ dùng trong container bỏ đi |
+| Review | tắt | một phiên mới, độc lập đọc lại từng việc đã xong trước khi tính là xong; tốn thêm một phiên mỗi việc |
+| Routines | chưa có | lệnh của project chạy xen giữa các việc: health check, làm mới dữ liệu |
 | Giới hạn | 20 phiên mỗi lần chạy, 3 lần thử mỗi việc, 90 phút mỗi phiên | lần đầu nên đặt 5 phiên |
 | Cấm | chưa có | những thứ phiên không được đụng: billing, migration, config production |
 
@@ -62,6 +64,7 @@ Mỗi việc là một dòng checkbox:
 - `(opus)` `(sonnet)` `(haiku)` `(fable)`: chọn model cho việc đó.
 - `(human)`: để người làm, autopilot bỏ qua.
 - `(local)`: cần máy của bạn, worker Duet bỏ qua.
+- `(review)` / `(noreview)`: bật hoặc tắt review độc lập cho riêng việc đó.
 
 Dùng `/autopilot:add-task` để plugin viết việc giúp bạn: một kết quả, đủ bối cảnh, có tiêu chí "xong khi".
 
@@ -80,7 +83,27 @@ Dùng `/autopilot:add-task` để plugin viết việc giúp bạn: một kết 
 
 Autopilot tự dừng khi hết việc, đạt số phiên tối đa, một việc thử 3 lần không xong (HOLD), hoặc bạn dừng. Dừng lúc nào cũng an toàn: trạng thái nằm trong danh sách việc và git.
 
-## 6. Claude Duet
+## 6. Review và routines
+
+**Review.** Điểm yếu của mọi lần chạy không người trông là phiên tự chấm bài của chính nó. Khi bật review (`/autopilot:customize review mọi việc`, hoặc chỉ các việc gắn `(review)`), sau khi một việc báo xong và qua lệnh kiểm tra, một phiên mới chưa từng thấy việc đó sẽ đọc diff:
+
+- Đồng ý: việc được tính là xong.
+- Yêu cầu sửa: việc được mở lại, phiên sau nhận các điểm cần sửa (đánh số, có file và dòng), phần đã làm vẫn giữ nguyên.
+- Sau 2 vòng vẫn còn yêu cầu sửa: việc được chấp nhận và bạn nhận một ghi chú để tự xem. Autopilot không lặp mãi.
+
+Phiên review chỉ đọc và báo cáo, không sửa file. Nên dùng model mạnh cho review (`review.model`) vì phiên review ngắn.
+
+**Routines.** Lệnh của chính project, chạy xen giữa các việc theo chu kỳ, không qua model nên không tốn hạn mức:
+
+```json
+"routines": [{ "name": "health", "command": "npm run health-check", "every_hours": 6, "on_fail": "need" }]
+```
+
+Routine fail với `on_fail: need` sẽ hiện trong `/autopilot:needs`. Routines chỉ chạy khi runner đang làm việc, không có đồng hồ riêng.
+
+Cả review và routines chỉ chạy trong runner trên máy bạn; việc do Duet làm xong không được review.
+
+## 7. Claude Duet
 
 [Claude Duet](https://claude.com/product/claude-duet) là app agent của Anthropic (iOS, Android, claude.ai), có máy ảo riêng và chạy tiếp khi bạn tắt app. Duet không mở được phiên `claude -p` (lệnh `claude` trong máy của nó chưa đăng nhập, và **không được đăng nhập hay dán token vào đó**), nên ở chế độ Duet, chính phiên Duet là worker và tự làm vòng lặp.
 
@@ -110,9 +133,9 @@ what you finished, with the commits, and what is waiting for my decision.
 
 Guide đầy đủ (tiếng Anh): [duet.md](../plugins/autopilot/references/duet.md)
 
-## 7. Tùy chỉnh
+## 8. Tùy chỉnh
 
-Chạy `/autopilot:customize` rồi nói điều bạn muốn: "mặc định dùng sonnet", "push lên nhánh autopilot", "tối đa 10 phiên mỗi ngày", "không bao giờ đụng thư mục migrations", "báo tôi khi có việc cần quyết". Thiết lập nằm trong `.autopilot/config.json`; lời dặn dài cho các phiên nằm trong `.autopilot/instructions.md`.
+Chạy `/autopilot:customize` rồi nói điều bạn muốn: "mặc định dùng sonnet", "push lên nhánh autopilot", "tối đa 10 phiên mỗi ngày", "không bao giờ đụng thư mục migrations", "review mọi việc bằng opus", "chạy health check mỗi 6 giờ", "báo tôi khi có việc cần quyết". Thiết lập nằm trong `.autopilot/config.json`; lời dặn dài cho các phiên nằm trong `.autopilot/instructions.md`.
 
 Không tùy chỉnh được: mỗi phiên chỉ làm đúng việc của nó; không deploy, không đăng, không tiêu tiền, không đăng nhập tài khoản, không in secret; không force-push hay xóa nhánh; không báo xong khi chưa kiểm tra.
 

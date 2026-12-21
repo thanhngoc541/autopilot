@@ -35,7 +35,9 @@ Start a new session (or `/reload-plugins`), open your project, and run `/autopil
 | Where tasks come from | `- [ ]` checkboxes in `ROADMAP.md` | or one section of a file, a command of your own, or GitHub issues with a label |
 | The check | none | strongly recommended: autopilot runs it after every task and sends the task back if it fails |
 | Git | commit on the current branch, no push | use a dedicated branch if your main branch deploys by itself |
-| Permission mode | `acceptEdits` + a list of allowed commands | or `auto`; `bypassPermissions` only inside a disposable container |
+| Permission mode | `acceptEdits` + a list of allowed commands | setup tests whether your account can use `auto` and recommends it when it can; `bypassPermissions` only inside a disposable container |
+| Review | off | a second, fresh session reads each finished task before it counts as done; one extra session per task |
+| Routines | none | project commands to run between tasks: a health check, a data refresh |
 | Limits | 20 sessions per run, 3 attempts per task, 90 minutes per session | start with 5 sessions |
 | Never | nothing | what sessions must not touch: billing, migrations, production config |
 
@@ -72,18 +74,31 @@ A task is one checkbox:
 - [ ] F-13 Check the layout on a real iPhone (local)
 ```
 
-Tags: `(opus)` `(sonnet)` `(haiku)` `(fable)` pick the model, `(human)` leaves the task for you, `(local)` keeps it off Duet workers. How to write tasks that finish: [task-writing.md](plugins/autopilot/references/task-writing.md).
+Tags: `(opus)` `(sonnet)` `(haiku)` `(fable)` pick the model, `(human)` leaves the task for you, `(local)` keeps it off Duet workers, `(review)` / `(noreview)` turn the independent review on or off for one task. How to write tasks that finish: [task-writing.md](plugins/autopilot/references/task-writing.md).
 
 ## How a run goes
 
 1. Autopilot picks the first ready task and starts a headless session with that task, your rules and your project's instructions.
 2. The session works, runs the check, commits, and ends with `AUTOPILOT DONE`, `BLOCKED` or `GATE`.
 3. On DONE autopilot runs the check itself. A failure sends the task back with the output attached.
-4. BLOCKED or GATE: the session left a note for you (`/autopilot:needs`); autopilot moves on.
-5. No result three times in a row: the task goes on HOLD and autopilot stops, so a bad task cannot burn your usage.
-6. Usage limit: it waits until the reset time, checks now and then whether Claude answers again, and resumes.
+4. With review on, a second session that did not write the change reads the diff. If it asks for changes, the task goes back with its numbered points; after two rounds the task is accepted and you are told to look.
+5. BLOCKED or GATE: the session left a note for you (`/autopilot:needs`); autopilot moves on.
+6. No result three times in a row: the task goes on HOLD and autopilot stops, so a bad task cannot burn your usage.
+7. Usage limit: it waits until the reset time, checks now and then whether Claude answers again, and resumes.
 
 It stops when no task is left, the session cap is reached, a task is on HOLD, or you stop it. It is safe to stop at any time: the state is your task list and git.
+
+## Review and routines
+
+**Review** answers the weak point of any unattended run: a session grading its own work. Turn it on with `/autopilot:customize review every task` (or only tasks tagged `(review)`). The reviewer is a fresh session with a different job: it gets the task and the diff, may run the check, and reports; it does not edit. A stronger model for reviews than for builds is a good trade (`review.model`).
+
+**Routines** are your project's own commands, run between tasks on an interval, with no model and no usage:
+
+```json
+"routines": [{ "name": "health", "command": "npm run health-check", "every_hours": 6, "on_fail": "need" }]
+```
+
+A failing routine with `on_fail: need` shows up in `/autopilot:needs`. Routines run while the runner is working, not on a clock of their own.
 
 ## Claude Duet
 
@@ -114,7 +129,7 @@ Full guide, including what to do when blocked or when a session ends mid-task: [
 
 ## Customize
 
-`/autopilot:customize` changes anything in conversation: "use sonnet by default", "push to the autopilot branch", "at most 10 sessions a day", "never touch the migrations folder", "notify me on Slack when something needs me". Settings live in `.autopilot/config.json`; longer guidance for sessions goes in `.autopilot/instructions.md`. All settings: [config.md](plugins/autopilot/references/config.md).
+`/autopilot:customize` changes anything in conversation: "use sonnet by default", "push to the autopilot branch", "at most 10 sessions a day", "never touch the migrations folder", "review every task with opus", "run the health check every 6 hours", "notify me on Slack when something needs me". Settings live in `.autopilot/config.json`; longer guidance for sessions goes in `.autopilot/instructions.md`. All settings: [config.md](plugins/autopilot/references/config.md).
 
 Some things are fixed: every session is told to do only its task, never deploy, publish, spend money, sign in to accounts or print secrets, never force-push or delete branches, and never claim a result it did not check.
 

@@ -173,3 +173,93 @@ test("init, doctor, report and context", () => {
   cli(root, ["vendor"]);
   assert.ok(fs.existsSync(path.join(root, ".autopilot", "bin", "autopilot.mjs")));
 });
+
+test("review: tags, verdict line, untick", () => {
+  assert.equal(ap.taskFromText("add login (review)").review, true);
+  assert.equal(ap.taskFromText("fix typo (noreview)").review, false);
+  assert.equal(ap.taskFromText("plain").review, null);
+  assert.equal(ap.taskFromText("add login (review) (sonnet)").title, "add login");
+  assert.equal(ap.reviewOutcome("fine\nAUTOPILOT REVIEW-OK T-1"), "OK");
+  assert.equal(ap.reviewOutcome("1. bug\nAUTOPILOT REVIEW-CHANGES T-1\n"), "CHANGES");
+  assert.equal(ap.reviewOutcome("I would say AUTOPILOT REVIEW-OK"), null);
+  assert.equal(ap.untickMarkdown("- [x] one\n- [x] two\n", "- [ ] two"), "- [x] one\n- [ ] two\n");
+  assert.equal(ap.untickMarkdown("- [ ] two\n", "- [ ] two"), null);
+  const cfg = ap.merge(ap.DEFAULTS, { review: { mode: "tagged" } });
+  const st = { reviewRounds: {} };
+  assert.equal(ap.wantsReview(cfg, { key: "a", review: true }, st), true);
+  assert.equal(ap.wantsReview(cfg, { key: "a", review: null }, st), false);
+  assert.equal(ap.wantsReview(ap.merge(cfg, { review: { mode: "all" } }), { key: "a", review: false }, st), false);
+  assert.equal(ap.wantsReview(ap.merge(cfg, { review: { mode: "off" } }), { key: "a", review: true }, st), false);
+  assert.equal(ap.wantsReview(cfg, { key: "a", review: true }, { reviewRounds: { a: 2 } }), false);
+  assert.ok(ap.validate(ap.merge(ap.DEFAULTS, { review: { mode: "sometimes" } }), os.tmpdir()).some((x) => /review\.mode/.test(x)));
+});
+
+test("review: the reviewer is told to judge and change nothing", () => {
+  const root = project("- [ ] T-1 add login\n  Done when: tests pass\n", { review: { mode: "all" }, verify: { command: "npm test" } });
+  const text = ap.buildReviewPrompt(ap.loadConfig(root), root, ap.loadTasks(ap.loadConfig(root), root)[0], "abc123");
+  assert.match(text, /The task \(T-1\): T-1 add login/);
+  assert.match(text, /git diff abc123/);
+  assert.match(text, /Do not edit, create or delete any file/);
+  assert.match(text, /AUTOPILOT REVIEW-CHANGES T-1/);
+});
+
+test("runner: an approving review finishes the task", () => {
+  const root = project("- [ ] T-1 one\n", { review: { mode: "all" } });
+  const r = cli(root, ["run"], { FAKE_MODE: "tick" });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(fs.readFileSync(path.join(root, "ROADMAP.md"), "utf8"), /- \[x\] T-1/);
+  assert.deepEqual(sessions(root).map((s) => s.result), ["REVIEW_OK", "DONE"]);
+});
+
+test("runner: a review that asks for changes sends the task back with its points, then accepts the fix", () => {
+  const root = project("- [ ] T-1 one\n- [ ] T-2 two (noreview)\n", { review: { mode: "all" } });
+  const promptLog = path.join(root, "prompts.txt");
+  const r = cli(root, ["run"], { FAKE_MODE: "tick", FAKE_REVIEW: "changes-once", FAKE_REVIEW_COUNTER: path.join(root, "rc"), FAKE_PROMPT_LOG: promptLog });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(sessions(root).map((s) => `${s.job}:${s.result}`), ["T-1:REVIEW_CHANGES", "T-1:REVIEW_CHANGES", "T-1:REVIEW_OK", "T-1:DONE", "T-2:DONE"]);
+  const prompts = fs.readFileSync(promptLog, "utf8").split("=====");
+  assert.doesNotMatch(prompts[0], /A reviewer read the last attempt/);
+  assert.match(prompts[1], /A reviewer read the last attempt[\s\S]*handles null wrongly/);
+  assert.match(fs.readFileSync(path.join(root, "ROADMAP.md"), "utf8"), /- \[x\] T-1 one\n- \[x\] T-2/);
+});
+
+test("runner: review rounds are capped; the task is finished and the owner is told", () => {
+  const root = project("- [ ] T-1 one\n", { review: { mode: "all", max_rounds: 2 } });
+  const r = cli(root, ["run"], { FAKE_REVIEW: "changes" });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(sessions(root).map((s) => s.result), ["REVIEW_CHANGES", "REVIEW_CHANGES", "REVIEW_CHANGES", "REVIEW_CHANGES", "DONE"]);
+  assert.match(cli(root, ["needs"]).stdout, /T-1 was finished after 2 review round/);
+});
+
+test("runner: a reviewer without a verdict does not block the task", () => {
+  const root = project("- [ ] T-1 one\n", { review: { mode: "all" } });
+  const r = cli(root, ["run"], { FAKE_REVIEW: "none" });
+  assert.match(r.stdout + r.stderr, /gave no verdict/);
+  assert.deepEqual(sessions(root).map((s) => s.result), ["REVIEW_NONE", "DONE"]);
+});
+
+test("routines: run when due, not again before the interval, and a failure can leave one need", () => {
+  const root = project("- [ ] T-1 one\n- [ ] T-2 two\n", { routines: [
+    { name: "health", command: 'node -e "console.log(\'site down\');process.exit(1)"', every_hours: 1, on_fail: "need" },
+    { name: "tidy", command: 'node -e "process.exit(0)"', every_hours: 24 },
+  ] });
+  assert.equal(ap.routinesDue(ap.loadConfig(root), { routines: {} }).length, 2);
+  assert.equal(ap.routinesDue(ap.loadConfig(root), { routines: { health: { at: new Date().toISOString() } } }).length, 1);
+  assert.ok(ap.validate(ap.merge(ap.DEFAULTS, { routines: [{ name: "x" }] }), root).some((x) => /routines\[0\]/.test(x)));
+  const r = cli(root, ["run"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const log = sessions(root).map((s) => `${s.mode}:${s.job}:${s.result}`);
+  assert.deepEqual(log, ["routine:health:FAILED", "routine:tidy:OK", "runner:T-1:DONE", "runner:T-2:DONE"]);
+  assert.match(cli(root, ["needs"]).stdout, /Routine "health" failed: site down/);
+  const one = cli(root, ["routine", "health"]);
+  assert.equal(one.status, 1);
+  assert.equal((cli(root, ["needs"]).stdout.match(/Routine "health"/g) || []).length, 1);
+  assert.match(cli(root, ["routines"]).stdout, /"due": false/);
+});
+
+test("doctor --probe-auto reports whether auto mode answers", () => {
+  const root = project("- [ ] T-1 one\n");
+  const d = JSON.parse(cli(root, ["doctor", "--probe-auto"]).stdout);
+  assert.equal(d.checks.find((c) => c.name === "auto-mode").ok, true);
+  assert.equal(JSON.parse(cli(root, ["doctor"]).stdout).checks.some((c) => c.name === "auto-mode"), false);
+});

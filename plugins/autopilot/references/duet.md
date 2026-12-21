@@ -80,6 +80,7 @@ Then back to 1, until no task is ready, the owner says stop, or the session is a
 - Anything Duet's network or machine blocks (often: downloading browsers, reaching private hosts). Do not work around a block: leave a need.
 
 Prefer tasks whose result the project's check can prove (logic, data, copy, scripts). Leave visual sign-offs for the owner.
+- **Reviews and routines.** The independent review (`review.mode`) and `routines` run only in the runner on the owner's computer. A task you finish here is not reviewed by a second session, so run the check carefully and read your own diff before `finish`.
 
 ## 5. Several workers at once
 
