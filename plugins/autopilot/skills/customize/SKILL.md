@@ -14,7 +14,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/config.md`: every setting with its defaul
 
 ## No argument
 
-Read `.autopilot/config.json` and `.autopilot/instructions.md`, and show a short table: each area (tasks, check, git, permissions, models, review, routines, limits, rules, notifications, claims, language), its current value, and whether it is the default. Ask what to change.
+Read `.autopilot/config.json` and `.autopilot/instructions.md`, and show a short table: each area (agent, tasks, check, git, permissions, models, review, routines, limits, rules, notifications, claims, language), its current value, and whether it is the default. Ask what to change.
 
 ## Making a change
 

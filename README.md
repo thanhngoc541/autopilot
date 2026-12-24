@@ -1,6 +1,6 @@
 # Project Autopilot: a Claude plugin that works through your task list
 
-Give Claude a task list and let it work while you are away. Autopilot starts one Claude session per task, has it do that one task, runs your project's check, commits, and moves to the next. When your usage limit is reached it waits and carries on. When something needs your decision it writes it down and takes the next task.
+Give Claude (or Codex, Gemini, Grok) a task list and let it work while you are away. Autopilot starts one Claude session per task, has it do that one task, runs your project's check, commits, and moves to the next. When your usage limit is reached it waits and carries on. When something needs your decision it writes it down and takes the next task.
 
 It works in any project and can run two ways:
 
@@ -9,7 +9,7 @@ It works in any project and can run two ways:
 
 Tiếng Việt: [docs/SETUP.vi.md](docs/SETUP.vi.md)
 
-## Install
+## Install (Claude Code)
 
 You need Claude Code, git and Node 18 or newer.
 
@@ -19,6 +19,45 @@ You need Claude Code, git and Node 18 or newer.
 ```
 
 Start a new session (or `/reload-plugins`), open your project, and run `/autopilot:setup`.
+
+## Other agents: Codex, Gemini CLI, Antigravity, Grok Build
+
+The skills are plain [Agent Skills](https://agentskills.io), so they also work outside Claude Code. One command installs them, with Node 18 or newer:
+
+```bash
+npx github:thanhngoc541/autopilot
+```
+
+That puts the skills in `~/.agents/skills` (read by Codex, Gemini CLI and Grok Build) under names starting with `autopilot-`, and the scripts and guides next to them in `~/.agents/autopilot`.
+
+| Option | Effect |
+|---|---|
+| `--project [DIR]` | install into `DIR/.agents/skills` instead, to commit with a repository |
+| `--target gemini` | use `.gemini/skills` (Antigravity CLI's user-level folder) |
+| `--target grok` | use `.grok/skills` (Grok Build's project-level folder) |
+| `--dir PATH` | any other skills folder |
+| `--uninstall` | remove what was installed |
+| `--dry-run` | show what would be written |
+
+Without `npx`: clone this repository and run `node install.mjs` with the same options.
+
+Then start a new session and call a skill:
+
+| Agent | How |
+|---|---|
+| Codex | `$autopilot-setup`, or `/skills` |
+| Gemini CLI, Antigravity CLI | ask in words: "set up autopilot" |
+| Grok Build | `/autopilot-setup` |
+
+What differs from Claude Code:
+
+- **Working in the session** (`autopilot-work`) is the same on every agent and needs no configuration.
+- **The background runner** starts Claude Code by default. To have it start another agent, set `"agent": { "type": "codex" }` (or `gemini`, `antigravity`, `grok`, `custom`) and `"git": { "mode": "runner" }` in `.autopilot/config.json`. With `runner`, autopilot commits each finished task itself after its check passes, because those agents' sandboxes usually keep sessions out of git.
+- **These runner presets are experimental.** Each starts the agent in its edit-only or project-sandboxed mode. Usage-limit messages of other agents may not be recognised, in which case a task goes on HOLD instead of waiting.
+
+**How far this is tested:** the installer is covered by automated tests on Linux, macOS and Windows (valid skill files, no Claude-only syntax left, every referenced file present). The skills have been run by the author on Claude Code only; the commands for the other agents come from their documentation (December 2026). Reports from real use are welcome as issues.
+
+Full details: [other-agents.md](plugins/autopilot/references/other-agents.md).
 
 ## Setup guide
 

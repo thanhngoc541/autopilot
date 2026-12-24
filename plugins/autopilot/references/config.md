@@ -36,6 +36,18 @@ Tags inside a task's text: `(opus)`, `(sonnet)`, `(haiku)`, `(fable)` or `(model
 | `allowed_tools` | `[]` | passed as `--allowedTools`, e.g. `["Bash(npm test:*)", "Bash(git commit:*)"]` |
 | `extra_args` | `[]` | any other CLI arguments |
 
+### `agent`: which CLI runs the sessions
+
+| Key | Default | Meaning |
+|---|---|---|
+| `type` | `claude` | `claude`, `codex`, `gemini`, `antigravity`, `grok` or `custom`. Only `claude` is tested by the author; the others are presets from each tool's documentation. See `other-agents.md` |
+| `command` | `""` | replaces the preset's command; a string or an array. Required for `custom` |
+| `args` | `[]` | replaces the preset's arguments; `{prompt}` marks where the task goes |
+| `prompt` | `""` | `stdin` or `arg`: how the task is handed over (`""` = the preset's way) |
+| `model`, `model_flag` | `""` | default model for this agent and the flag that takes it |
+
+With any type other than `claude`, the `claude` block above is not used, and `git.mode` should be `runner`.
+
 ### `limits`
 
 | Key | Default | Meaning |
@@ -52,7 +64,7 @@ Tags inside a task's text: `(opus)`, `(sonnet)`, `(haiku)`, `(fable)` or `(model
 
 | Key | Default | Meaning |
 |---|---|---|
-| `git.mode` | `commit` | `commit`: each session commits its own work. `none`: sessions leave changes uncommitted |
+| `git.mode` | `commit` | `commit`: each session commits its own work. `runner`: sessions leave changes in the working tree and autopilot commits them (`git add -A`) after the check and review pass; for agents whose sandbox keeps sessions out of git. `none`: nothing is committed |
 | `git.push` | `false` | whether sessions push (never with force) |
 | `git.branch` | `""` | the branch to work on (`""` = whatever is checked out) |
 | `verify.command` | `""` | the project's check (tests, lint, type check, build). Autopilot runs it after every DONE; a failure sends the task back with the output |

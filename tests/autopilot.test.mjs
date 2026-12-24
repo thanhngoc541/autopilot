@@ -111,7 +111,6 @@ test("runner: sessions without a result put the task on HOLD after max_attempts"
 test("runner: a blocked task is skipped and the next one is done", () => {
   const root = project("- [ ] F-1 first\n- [ ] F-2 second\n");
   cli(root, ["run", "--once"], { FAKE_MODE: "blocked" });
-  cli(root, ["need", "choose the colour", "--job", "F-1"]);
   cli(root, ["run"]);
   assert.deepEqual(sessions(root).map((s) => `${s.job} ${s.result}`), ["F-1 BLOCKED", "F-2 DONE"]);
   const plan = JSON.parse(cli(root, ["plan"]).stdout);
@@ -262,4 +261,54 @@ test("doctor --probe-auto reports whether auto mode answers", () => {
   const d = JSON.parse(cli(root, ["doctor", "--probe-auto"]).stdout);
   assert.equal(d.checks.find((c) => c.name === "auto-mode").ok, true);
   assert.equal(JSON.parse(cli(root, ["doctor"]).stdout).checks.some((c) => c.name === "auto-mode"), false);
+});
+
+test("agents: each preset builds its documented command; Claude model tags are not passed to other agents", () => {
+  const spec = (agent, o = {}) => { const s = ap.sessionCommand(ap.merge(ap.DEFAULTS, { agent }), { text: "DO IT", ...o }); return { line: [...s.cmd, ...s.args], input: s.input }; };
+  assert.deepEqual(spec({ type: "codex" }), { line: ["codex", "exec", "--sandbox", "workspace-write", "-"], input: "DO IT" });
+  assert.deepEqual(spec({ type: "codex" }, { model: "gpt-x" }).line, ["codex", "exec", "--sandbox", "workspace-write", "-c", "model=gpt-x", "-"]);
+  assert.deepEqual(spec({ type: "codex" }, { model: "opus" }).line, ["codex", "exec", "--sandbox", "workspace-write", "-"]);
+  assert.deepEqual(spec({ type: "gemini" }), { line: ["gemini", "--approval-mode", "auto_edit"], input: "DO IT" });
+  assert.deepEqual(spec({ type: "antigravity" }, { model: "m" }), { line: ["agy", "--mode", "accept-edits", "--model", "m", "-p", "DO IT"], input: "" });
+  assert.deepEqual(spec({ type: "grok" }).line.slice(-2), ["-p", "DO IT"]);
+  assert.deepEqual(spec({ type: "custom", command: ["my-agent", "run"], args: ["--quiet"], model_flag: "-m", model: "x" }), { line: ["my-agent", "run", "--quiet", "-m", "x"], input: "DO IT" });
+  assert.deepEqual(spec({ type: "custom", command: "a", args: ["--ask", "{prompt}", "--end"], prompt: "arg" }), { line: ["a", "--ask", "DO IT", "--end"], input: "" });
+  const claude = ap.sessionCommand(ap.DEFAULTS, { model: "opus", text: "T" });
+  assert.deepEqual([...claude.cmd, ...claude.args], ["claude", "-p", "--permission-mode", "acceptEdits", "--output-format", "text", "--model", "opus"]);
+  assert.ok(ap.validate(ap.merge(ap.DEFAULTS, { agent: { type: "copilot" } }), os.tmpdir()).some((x) => /agent\.type/.test(x)));
+  assert.ok(ap.validate(ap.merge(ap.DEFAULTS, { agent: { type: "custom" } }), os.tmpdir()).some((x) => /agent\.command/.test(x)));
+  assert.match("Error: You exceeded your current quota", ap.LIMIT_RE);
+  assert.match("429 Too Many Requests", ap.LIMIT_RE);
+});
+
+test("runner: another agent with git.mode runner; autopilot commits each finished task itself", () => {
+  const root = project("- [ ] T-1 one\n- [ ] second thing\n", { agent: { type: "custom", command: [process.execPath, FAKE] }, git: { mode: "runner" } });
+  const g = (...a) => spawnSync("git", a, { cwd: root, encoding: "utf8" });
+  g("init", "-q", "-b", "main"); g("config", "user.name", "t"); g("config", "user.email", "t@example.com"); g("config", "commit.gpgsign", "false");
+  fs.writeFileSync(path.join(root, ".gitignore"), ".autopilot/logs/\n");
+  g("add", "-A"); g("commit", "-q", "-m", "start");
+  assert.match(ap.buildPrompt(ap.loadConfig(root), root, ap.loadTasks(ap.loadConfig(root), root)[0]), /autopilot commits them after its check passes/);
+  const r = cli(root, ["run"], { FAKE_MODE: "tick" });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const subjects = g("log", "--format=%s").stdout.trim().split("\n");
+  assert.equal(subjects.length, 3, subjects.join(" | "));
+  assert.equal(subjects[1], "T-1 one");
+  assert.match(subjects[0], /^t-[0-9a-f]{8} second thing$/);
+  assert.equal(g("status", "--porcelain").stdout, "");
+  assert.equal(sessions(root)[0].agent, "custom");
+});
+
+test("runner: a session that says BLOCKED without leaving a note still tells the owner why", () => {
+  const root = project("- [ ] T-1 one\n");
+  cli(root, ["run"], { FAKE_MODE: "blocked" });
+  assert.match(cli(root, ["needs"]).stdout, /T-1 stopped \(blocked\): Cannot continue\./);
+});
+
+test("doctor names the configured agent and warns when its sessions cannot commit", () => {
+  const root = project("- [ ] T-1 one\n", { agent: { type: "custom", command: [process.execPath, FAKE] } });
+  const d = JSON.parse(cli(root, ["doctor", "--probe-auto"]).stdout);
+  assert.equal(d.agent, "custom");
+  assert.ok(d.checks.some((c) => c.name === "agent-cli"));
+  assert.equal(d.checks.find((c) => c.name === "git-mode").ok, false);
+  assert.equal(d.checks.find((c) => c.name === "auto-mode").ok, false);
 });

@@ -14,6 +14,10 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/config.md` (every setting, the permission
 
 Go through the steps in order. Ask one group of questions at a time, with your recommendation first, using the question tool when it is available. Explain each choice in one line of plain language: the owner may not know what a permission mode is.
 
+## 0. Which agent is this?
+
+If this session is not Claude Code (the skill was installed with `install.mjs` for Codex, Gemini CLI, Antigravity or Grok Build), read `${CLAUDE_PLUGIN_ROOT}/references/other-agents.md` first. Then, in step 3, ask which agent the background runner should start (`agent.type`; default `claude`), set `git.mode` to `runner` for any other agent, and skip the permission-mode step: it applies to Claude Code only. On Claude Code, mention once that the runner can also start another agent (`agent.type`) and move on.
+
 ## 1. Checklist
 
 Run `AP doctor` and show the result as a checklist, with the fix for anything missing:

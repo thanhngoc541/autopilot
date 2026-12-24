@@ -1,0 +1,20 @@
+{
+  "name": "autopilot",
+  "version": "0.3.0",
+  "description": "Autopilot for any project: Claude works through your task list one task per session, checks its work, waits out usage limits and leaves you a list of what needs your decision. Runs in the background on your computer, or inside a cloud session (Duet).",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "autopilot": "install.mjs"
+  },
+  "files": [
+    "install.mjs",
+    ".claude-plugin",
+    "plugins"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": "github:thanhngoc541/autopilot"
+}

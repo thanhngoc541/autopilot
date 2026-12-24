@@ -141,6 +141,24 @@ Không tùy chỉnh được: mỗi phiên chỉ làm đúng việc của nó; k
 
 Autopilot dùng một tài khoản duy nhất (tài khoản lệnh `claude` đang đăng nhập) và chờ khi hết hạn mức. Nó không xoay vòng nhiều tài khoản để vượt hạn mức.
 
+## Dùng với Codex, Gemini CLI, Antigravity, Grok Build
+
+Các skill là Agent Skills chuẩn nên dùng được ngoài Claude Code. Chạy một lệnh:
+
+```bash
+npx github:thanhngoc541/autopilot
+```
+
+Lệnh này chép skill vào `~/.agents/skills` với tên bắt đầu bằng `autopilot-`. Thêm `--project` để cài vào repo hiện tại, `--target gemini` cho Antigravity CLI, `--uninstall` để gỡ. Gọi skill: Codex gõ `$autopilot-setup`; Grok Build gõ `/autopilot-setup`; Gemini CLI và Antigravity thì nói bằng lời.
+
+- **Làm việc ngay trong phiên** (`autopilot-work`) chạy giống nhau trên mọi agent, không cần cấu hình.
+- **Runner chạy nền** mặc định gọi Claude Code. Muốn nó gọi agent khác, đặt trong `.autopilot/config.json`: `"agent": { "type": "codex" }` (hoặc `gemini`, `antigravity`, `grok`, `custom`) và `"git": { "mode": "runner" }`. Với `runner`, autopilot tự commit từng việc sau khi lệnh kiểm tra qua, vì sandbox của các agent đó thường không cho phiên tự commit.
+- **Các preset này là thử nghiệm.** Thông báo hết hạn mức của agent khác có thể không được nhận ra; khi đó việc vào HOLD thay vì chờ.
+
+Mức độ kiểm tra: lệnh cài và runner có test tự động với agent giả trên Linux, macOS, Windows. Chưa chạy thật với Codex, Gemini, Antigravity hay Grok; lệnh lấy từ tài liệu của họ (tháng 12/2026).
+
+Chi tiết (tiếng Anh): [other-agents.md](../plugins/autopilot/references/other-agents.md)
+
 ## Cập nhật / gỡ
 
 ```

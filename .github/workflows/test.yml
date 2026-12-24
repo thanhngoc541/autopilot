@@ -22,3 +22,4 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: node --test tests/autopilot.test.mjs
+      - run: node --test tests/install.test.mjs

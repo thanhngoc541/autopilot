@@ -41,6 +41,8 @@ export const DEFAULTS = {
     allowed_tools: [],
     extra_args: [],
   },
+  // Which CLI runs the sessions. claude uses the block above. codex, gemini and grok are presets (experimental); custom needs command and args.
+  agent: { type: "claude", command: "", args: [], prompt: "", model_flag: "", model: "" },
   limits: {
     max_sessions: 20, // per run
     max_sessions_per_day: 0, // 0 = no cap
@@ -50,7 +52,7 @@ export const DEFAULTS = {
     probe_min: 15, // while waiting, ask Claude a one-word question every N minutes; 0 = off
     blocked_retry_hours: 24,
   },
-  git: { mode: "commit", push: false, branch: "" }, // mode: commit | none
+  git: { mode: "commit", push: false, branch: "" }, // mode: commit (the session commits) | runner (autopilot commits after the check) | none
   verify: { command: "", timeout_min: 20 },
   setup_command: "",
   claims: { mode: "off", ttl_hours: 12, remote: "origin" }, // off | refs | branches
@@ -119,8 +121,11 @@ export function validate(cfg, root) {
   if (!["markdown", "command", "github"].includes(cfg.tasks.source)) problems.push(`tasks.source "${cfg.tasks.source}" is not markdown, command or github`);
   if (cfg.tasks.source === "markdown" && !fs.existsSync(path.join(root, cfg.tasks.file))) problems.push(`task file ${cfg.tasks.file} does not exist`);
   if (cfg.tasks.source === "command" && !cfg.tasks.command) problems.push("tasks.command is empty");
+  if (!AGENT_TYPES.includes(cfg.agent.type)) problems.push(`agent.type "${cfg.agent.type}" is not one of ${AGENT_TYPES.join(", ")}`);
+  if (cfg.agent.type === "custom" && !(Array.isArray(cfg.agent.command) ? cfg.agent.command.length : cfg.agent.command)) problems.push("agent.type custom needs agent.command");
+  if (cfg.agent.prompt && !["stdin", "arg"].includes(cfg.agent.prompt)) problems.push(`agent.prompt "${cfg.agent.prompt}" is not stdin or arg`);
   if (!PERMISSION_MODES.includes(cfg.claude.permission_mode)) problems.push(`claude.permission_mode "${cfg.claude.permission_mode}" is not one of ${PERMISSION_MODES.join(", ")}`);
-  if (!["commit", "none"].includes(cfg.git.mode)) problems.push(`git.mode "${cfg.git.mode}" is not commit or none`);
+  if (!["commit", "runner", "none"].includes(cfg.git.mode)) problems.push(`git.mode "${cfg.git.mode}" is not commit, runner or none`);
   if (!["off", "refs", "branches"].includes(cfg.claims.mode)) problems.push(`claims.mode "${cfg.claims.mode}" is not off, refs or branches`);
   if (!["none", "close", "label"].includes(cfg.tasks.github_on_done)) problems.push(`tasks.github_on_done "${cfg.tasks.github_on_done}" is not none, close or label`);
   if (!["off", "all", "tagged"].includes(cfg.review.mode)) problems.push(`review.mode "${cfg.review.mode}" is not off, all or tagged`);
@@ -278,7 +283,7 @@ export function candidates(cfg, root, { cloud = false, now = Date.now(), state =
 
 // ------------------------------------------------------------------ usage limits and network errors
 
-export const LIMIT_RE = /(usage limit|limit reached|rate.?limit|hit your [\w\s-]*limit|\d+-hour limit|weekly limit|limit will reset|resets?\s+(at\s+)?\d|out of (extra )?usage|overloaded)/i;
+export const LIMIT_RE = /(usage limit|limit reached|rate.?limit|hit your [\w\s-]*limit|\d+-hour limit|weekly limit|limit will reset|resets?\s+(at\s+)?\d|out of (extra )?usage|overloaded|quota (exceeded|exhausted|reached)|exceeded your (current )?quota|resource_exhausted|too many requests)/i;
 export const NET_RE = /ENOTFOUND|ENETUNREACH|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|Can't reach the API|No internet route|fetch failed/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const hour24 = (h, ap) => { let x = Number(h); if (/pm/i.test(ap || "") && x < 12) x += 12; if (/am/i.test(ap || "") && x === 12) x = 0; return x; };
@@ -326,10 +331,11 @@ const selfCmd = (root) => `node "${path.relative(root, SELF).startsWith("..") ? 
 export function rulesFor(cfg, root, job) {
   const rules = [];
   rules.push("Do only this task. Leave unrelated code, files and tasks as they are; note anything else you find in your final summary.");
-  rules.push("Follow CLAUDE.md and the project's existing conventions.");
+  rules.push("Follow the project's instruction files (CLAUDE.md, AGENTS.md, GEMINI.md, whichever exist) and its existing conventions.");
   if (cfg.git.mode === "commit") {
     rules.push(`Git: stage only the files you changed (never \`git add -A\`), commit on ${cfg.git.branch ? `branch \`${cfg.git.branch}\`` : "the current branch"} with a message that names the task (${job.key})${cfg.git.push ? ", then push without force" : ". Do not push"}. Never force-push, reset --hard, rebase shared history, delete branches or stash: other sessions may share this folder.`);
-  } else rules.push("Git: do not commit, push, switch branches or stash. Leave your changes in the working tree.");
+  } else if (cfg.git.mode === "runner") rules.push("Git: do not commit, push, switch branches or stash. Leave your changes in the working tree: autopilot commits them after its check passes. Change only files that belong to this task, because everything changed in the working tree goes into that commit.");
+  else rules.push("Git: do not commit, push, switch branches or stash. Leave your changes in the working tree.");
   if (cfg.verify.command) rules.push(`Before you finish, run \`${cfg.verify.command}\` and read its output. Only a passing run counts as done; autopilot runs it again after you.`);
   else rules.push("Before you finish, check your work the way this project does (its tests, type check, linter or a real run). Do not claim a result you did not see.");
   if (cfg.tasks.source === "markdown") rules.push(`When the task is done, change its line in ${cfg.tasks.file} from \`- [ ]\` to \`- [x]\`${cfg.git.mode === "commit" ? " in the same commit" : ""}.`);
@@ -452,42 +458,87 @@ function killTree(pid) {
   else { try { process.kill(-pid, "SIGTERM"); } catch { try { process.kill(pid, "SIGTERM"); } catch {} } }
 }
 
-function claudeSpawn(cfg, args, opts) {
-  const cmd = Array.isArray(cfg.claude.command) ? cfg.claude.command : [process.env.AUTOPILOT_CLAUDE || cfg.claude.command];
-  const bare = !Array.isArray(cfg.claude.command) && !/[\\/]/.test(cmd[0]);
-  return spawn(cmd[0], [...cmd.slice(1), ...args], { ...opts, shell: process.platform === "win32" && bare, detached: process.platform !== "win32" });
+/** How each supported CLI runs one prompt without a person. Only claude is the tested default; the others are presets
+ *  taken from each tool's documentation and can be overridden field by field in config.agent. */
+export const AGENT_PRESETS = {
+// OpenAI Codex. The workspace-write sandbox lets the session edit files and run commands in the project folder.
+  codex: { command: "codex", args: ["exec", "--sandbox", "workspace-write"], prompt: "stdin", stdin_marker: "-", model_args: ["-c", "model={model}"] },
+  // Gemini CLI. auto_edit approves file edits only; shell commands are refused, so the runner does the check and the commit.
+  gemini: { command: "gemini", args: ["--approval-mode", "auto_edit"], prompt: "stdin", model_args: ["--model", "{model}"] },
+  // Antigravity CLI (the successor of Gemini CLI). It takes the prompt as an argument.
+  antigravity: { command: "agy", args: ["--mode", "accept-edits", "-p", "{prompt}"], prompt: "arg", model_args: ["--model", "{model}"] },
+  // xAI Grok Build. Edits are accepted, writes are limited to the project folder; the prompt is an argument.
+  grok: { command: "grok", args: ["--permission-mode", "acceptEdits", "--sandbox", "workspace", "--no-auto-update", "-p", "{prompt}"], prompt: "arg", model_args: ["--model", "{model}"] },
+};
+export const AGENT_TYPES = ["claude", ...Object.keys(AGENT_PRESETS), "custom"];
+const CLAUDE_MODEL_TAGS = ["opus", "sonnet", "haiku", "fable"];
+
+/** The command line for one session: { cmd: [exe, ...fixed], args, input, bare }. */
+export function sessionCommand(cfg, { model = "", probe = false, text = "" } = {}) {
+  if (cfg.agent.type === "claude") {
+    const cmd = Array.isArray(cfg.claude.command) ? cfg.claude.command : [process.env.AUTOPILOT_CLAUDE || cfg.claude.command];
+    let args;
+    if (probe) args = ["-p", "--output-format", "text", "--tools", ""];
+    else {
+      args = ["-p", "--permission-mode", cfg.claude.permission_mode, "--output-format", "text"];
+      if (model || cfg.claude.model) args.push("--model", model || cfg.claude.model);
+      if (cfg.claude.allowed_tools.length) args.push("--allowedTools", ...cfg.claude.allowed_tools);
+      args.push(...cfg.claude.extra_args);
+    }
+    return { cmd, args, input: text, bare: !Array.isArray(cfg.claude.command) && !/[\\/]/.test(cmd[0]) };
+  }
+  const preset = AGENT_PRESETS[cfg.agent.type] || {};
+  const command = (Array.isArray(cfg.agent.command) ? cfg.agent.command.length : cfg.agent.command) ? cfg.agent.command : preset.command;
+  const cmd = Array.isArray(command) ? command : [process.env.AUTOPILOT_AGENT || command];
+  const args = [...(cfg.agent.args.length ? cfg.agent.args : preset.args || [])];
+  const modelArgs = cfg.agent.model_flag ? [cfg.agent.model_flag, "{model}"] : preset.model_args || [];
+  // opus / sonnet / haiku / fable tags name Claude models: another agent ignores them and uses its own default.
+  const m = (CLAUDE_MODEL_TAGS.includes(model) ? "" : model) || cfg.agent.model;
+  // The model goes before a prompt argument, never after it.
+  const at0 = args.indexOf("{prompt}");
+  if (m && modelArgs.length) args.splice(at0 >= 0 ? at0 - (args[at0 - 1] === "-p" ? 1 : 0) : args.length, 0, ...modelArgs.map((a) => a.replace("{model}", m)));
+  let input = text;
+  if ((cfg.agent.prompt || preset.prompt || "stdin") === "arg") {
+    const at = args.indexOf("{prompt}");
+    if (at >= 0) args[at] = text; else args.push(text);
+    input = "";
+  } else if (preset.stdin_marker && !cfg.agent.args.length) args.push(preset.stdin_marker);
+  return { cmd, args, input, bare: !Array.isArray(command) && !/[\\/]/.test(cmd[0]) };
+}
+export const agentName = (cfg) => (cfg.agent.type === "claude" ? "Claude" : cfg.agent.type === "custom" ? "the agent" : cfg.agent.type);
+
+function agentSpawn(spec, opts) {
+  return spawn(spec.cmd[0], [...spec.cmd.slice(1), ...spec.args], { ...opts, shell: process.platform === "win32" && spec.bare, detached: process.platform !== "win32" });
 }
 
-/** One headless session. The instructions go in on stdin, so their length and quoting never matter. */
+/** One headless session. The instructions go in on stdin where the CLI allows it, so their length and quoting never matter. */
 export function runSession(cfg, root, text, { model = "", logFile = null, timeoutMs = 0, onChild = null } = {}) {
   return new Promise((resolve) => {
-    const args = ["-p", "--permission-mode", cfg.claude.permission_mode, "--output-format", "text"];
-    if (model || cfg.claude.model) args.push("--model", model || cfg.claude.model);
-    if (cfg.claude.allowed_tools.length) args.push("--allowedTools", ...cfg.claude.allowed_tools);
-    args.push(...cfg.claude.extra_args);
+    const spec = sessionCommand(cfg, { model, text });
     let out = "", timedOut = false;
-    const child = claudeSpawn(cfg, args, { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
+    const child = agentSpawn(spec, { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
     onChild?.(child);
     const log = logFile ? fs.createWriteStream(logFile, { flags: "a" }) : null;
     const take = (d) => { out = (out + d).slice(-400_000); log?.write(d); };
     child.stdout.on("data", take);
     child.stderr.on("data", take);
     child.stdin.on("error", () => {});
-    child.stdin.end(text);
+    child.stdin.end(spec.input);
     const timer = timeoutMs ? setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs) : null;
     const end = (code) => { clearTimeout(timer); log?.end(); onChild?.(null); resolve({ code, out, timedOut }); };
-    child.on("error", (e) => { take(`\n[autopilot] could not start Claude: ${e.message}\n`); end(127); });
+    child.on("error", (e) => { take(`\n[autopilot] could not start ${agentName(cfg)}: ${e.message}\n`); end(127); });
     child.on("close", end);
   });
 }
 
 function probe(cfg) {
   return new Promise((resolve) => {
-    const child = claudeSpawn(cfg, ["-p", "--output-format", "text", "--tools", ""], { cwd: os.tmpdir(), stdio: ["pipe", "pipe", "pipe"] });
+    const spec = sessionCommand(cfg, { probe: true, text: "Reply with the single word OK." });
+    const child = agentSpawn(spec, { cwd: os.tmpdir(), stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stdin.on("error", () => {});
-    child.stdin.end("Reply with the single word OK.");
+    child.stdin.end(spec.input);
     const timer = setTimeout(() => killTree(child.pid), 120_000);
     child.on("error", () => { clearTimeout(timer); resolve(false); });
     child.on("close", (code) => { clearTimeout(timer); resolve(code === 0 && /\bOK\b/i.test(out) && !LIMIT_RE.test(out)); });
@@ -557,6 +608,21 @@ export function settle(cfg, root, job, result, { state, skipVerify = false, veri
   return { result, note };
 }
 
+/** git.mode "runner": autopilot commits a finished task itself, for agents whose sandbox keeps sessions out of .git. */
+export function commitTask(cfg, root, job) {
+  if (git(root, ["rev-parse", "--is-inside-work-tree"]).status !== 0) return { ok: false, note: "not a git repository" };
+  git(root, ["add", "-A"]);
+  if (git(root, ["diff", "--cached", "--quiet"]).status === 0) return { ok: true, note: "nothing to commit" };
+  const subject = (job.title.startsWith(job.key) ? job.title : `${job.key} ${job.title}`).slice(0, 100);
+  const c = git(root, ["commit", "-m", subject]);
+  if (c.status !== 0) return { ok: false, note: `commit failed: ${(c.stderr || c.stdout || "").trim().split("\n")[0]}` };
+  if (cfg.git.push) {
+    const pu = git(root, ["push"]);
+    if (pu.status !== 0) return { ok: true, note: `committed; push failed: ${(pu.stderr || "").trim().split("\n").at(-1)}` };
+  }
+  return { ok: true, note: `committed${cfg.git.push ? " and pushed" : ""}` };
+}
+
 // ------------------------------------------------------------------ routines: project commands on a schedule, no model
 
 export function routinesDue(cfg, state, now = Date.now()) {
@@ -613,7 +679,7 @@ export async function run(root, flags = {}) {
       const r = await runSession(cfg, root, text, { model, logFile, timeoutMs: cfg.limits.session_timeout_min * 60_000, onChild: (c2) => (child = c2) });
       if (stopping) return null;
       const result = resultOf(r.out);
-      const entry = { at: iso(), mode: kind === "review" ? "review" : "runner", worker, job: job.key, title: job.title, model: model || cfg.claude.model || "default", minutes: Math.round((Date.now() - started) / 6000) / 10, code: r.code, log: path.relative(root, logFile) };
+      const entry = { at: iso(), mode: kind === "review" ? "review" : "runner", worker, job: job.key, title: job.title, model: model || (cfg.agent.type === "claude" ? cfg.claude.model : cfg.agent.model) || "default", ...(cfg.agent.type === "claude" ? {} : { agent: cfg.agent.type }), minutes: Math.round((Date.now() - started) / 6000) / 10, code: r.code, log: path.relative(root, logFile) };
       const tail = r.out.slice(-3000);
       const wait = result ? null : limitWait(tail, { fallbackMin: cfg.limits.limit_wait_min });
       if (wait !== null) {
@@ -686,10 +752,16 @@ export async function run(root, flags = {}) {
         else if (!rv.result) log(`the reviewer gave no verdict for ${job.key}; the task is accepted on its check alone.`);
       }
     }
+    if ((result === "BLOCKED" || result === "GATE") && !openNeeds(p).some((n) => n.job === job.key)) {
+      // The session said it is stuck but left no note (some agents cannot run the need command from their sandbox): keep what it wrote.
+      const said = b.r.out.split(/^AUTOPILOT (BLOCKED|GATE)\b/m)[0].trim().split("\n").filter((l) => l.trim()).slice(-3).join(" ").slice(-300);
+      addNeed(p, `${job.key} stopped (${result.toLowerCase()}): ${said || "the session gave no reason; see its log"}`, job.key);
+    }
     const s = settle(cfg, root, job, result, opts);
     if (["DONE", "BLOCKED", "GATE"].includes(s.result)) { const st2 = loadState(p); if (st2.base) { delete st2.base[job.key]; saveState(p, st2); } }
     appendJsonl(p.sessions, { ...b.entry, result: s.result, note: s.note || undefined });
     release(cfg, root, job.key);
+    if (s.result === "DONE" && cfg.git.mode === "runner") { const c = commitTask(cfg, root, job); s.note = [s.note, c.note].filter(Boolean).join("; "); if (!c.ok) addNeed(p, `${job.key} is done but autopilot could not commit it (${c.note}): commit it yourself`, job.key); }
     if (s.result === "DONE") { done++; log(`done: ${job.key}${s.note ? ` (${s.note})` : ""}`); }
     else if (s.result === "VERIFY_FAILED") log(`${job.key} said DONE but ${s.note}; it will be retried with the failure shown.`);
     else if (s.result === "REVIEW_CHANGES") log(`${job.key}: ${s.note}; it goes back with the reviewer's points.`);
@@ -796,19 +868,23 @@ async function main() {
       const claudeCmd = Array.isArray(cfg.claude.command) ? cfg.claude.command[0] : cfg.claude.command;
       const checks = [
         { name: "node", ok: Number(process.versions.node.split(".")[0]) >= 18, detail: process.version },
-        { name: "claude-cli", ok: !!v(claudeCmd, ["--version"]), detail: v(claudeCmd, ["--version"]) || "not found: the runner needs it; Duet sessions do not" },
+        cfg.agent.type === "claude"
+          ? { name: "claude-cli", ok: !!v(claudeCmd, ["--version"]), detail: v(claudeCmd, ["--version"]) || "not found: the runner needs it; Duet sessions do not" }
+          : (() => { const exe = sessionCommand(cfg).cmd[0], ver = v(exe, ["--version"]); return { name: "agent-cli", ok: !!ver, detail: ver ? `${cfg.agent.type}: ${ver}` : `${exe} not found: the runner needs it (agent.type is ${cfg.agent.type})` }; })(),
         { name: "git", ok: git(root, ["rev-parse", "--is-inside-work-tree"]).status === 0, detail: v("git", ["--version"]) || "not a git repository" },
         { name: "config", ok: fs.existsSync(p.config) && !validate(cfg, root).length, detail: fs.existsSync(p.config) ? validate(cfg, root).join("; ") || "valid" : "not set up" },
       ];
-      if (flags["probe-auto"]) {
+      if (flags["probe-auto"] && cfg.agent.type !== "claude") checks.push({ name: "auto-mode", ok: false, detail: `auto mode is a Claude Code permission mode; agent.type is ${cfg.agent.type}` });
+      else if (flags["probe-auto"]) {
         const r = spawnSync(claudeCmd, [...(Array.isArray(cfg.claude.command) ? cfg.claude.command.slice(1) : []), "-p", "--permission-mode", "auto", "--output-format", "text", "--tools", ""], { input: "Reply with the single word OK.", encoding: "utf8", timeout: 120_000, cwd: os.tmpdir(), shell: process.platform === "win32" && !Array.isArray(cfg.claude.command) });
         const ok = r.status === 0 && /\bOK\b/i.test(r.stdout || "");
         checks.push({ name: "auto-mode", ok, detail: ok ? "this account can run sessions in auto mode" : `auto mode did not answer: ${`${r.stderr || ""}${r.stdout || ""}`.trim().split("\n")[0].slice(0, 200) || "no output"}` });
       }
+      if (cfg.agent.type !== "claude" && cfg.git.mode === "commit") checks.push({ name: "git-mode", ok: false, detail: `${cfg.agent.type} sessions are usually not allowed to commit from their sandbox: set git.mode to "runner" so autopilot commits after its check` });
       if (cfg.tasks.source === "github") checks.push({ name: "github-cli", ok: !!v("gh", ["auth", "status"]), detail: v("gh", ["--version"]) || "gh not found or not signed in" });
       if (cfg.claims.mode !== "off") checks.push({ name: "claims-remote", ok: git(root, ["ls-remote", "--exit-code", cfg.claims.remote, "HEAD"]).status === 0, detail: cfg.claims.remote });
       let tasks = null; try { tasks = fs.existsSync(p.config) ? candidates(cfg, root).jobs.length : null; } catch (e) { checks.push({ name: "tasks", ok: false, detail: e.message }); }
-      print({ root, checks, tasks_ready: tasks, permission_mode: cfg.claude.permission_mode });
+      print({ root, checks, tasks_ready: tasks, agent: cfg.agent.type, permission_mode: cfg.agent.type === "claude" ? cfg.claude.permission_mode : null });
       break;
     }
 

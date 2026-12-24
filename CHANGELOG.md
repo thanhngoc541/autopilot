@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+- **Other agents.** `install.mjs` (`npx github:thanhngoc541/autopilot`) installs the skills for Codex, Gemini CLI, Antigravity CLI and Grok Build as plain Agent Skills.
+- **The runner can start another agent.** `agent.type`: `claude` (default), `codex`, `gemini`, `antigravity`, `grok` or `custom`. Experimental: only `claude` is tested by the author.
+- **`git.mode: "runner"`.** Autopilot commits each finished task itself after the check passes, for agents whose sandbox keeps sessions out of git.
+- A session that ends BLOCKED or GATE without leaving a note now gets one written from its last lines.
+- Quota and "too many requests" messages count as usage limits.
+
 ## 0.2.1
 - The repository and marketplace are now called `autopilot` (was `project-autopilot`). Install with `autopilot@autopilot`. If you installed the old name, remove it and install again.
 
